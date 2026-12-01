@@ -1411,6 +1411,47 @@ async function dupeRunCycle() {
   dupeSetState('MOUNT_MINECART');
   await dupeMountMinecart();
 
+  // Mounting the minecart does not itself open the donkey inventory.
+  // At the sky location, find the transported donkey and interact with it
+  // before waiting for its inventory contents to synchronize.
+  dupeSetState('FIND_DONKEY_SKY');
+
+  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+    let skyDonkey = dupeNearestEntity(
+      ['donkey', 'mule'],
+      DUPE.minecartRadius
+    );
+
+    if (!skyDonkey) {
+      dupeLog('Waiting for the donkey entity to load near the sky minecart...');
+      await dupeWaitFor(
+        () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
+        DUPE.timeoutTicks * 50,
+        'donkey near the sky minecart'
+      );
+
+      skyDonkey = dupeNearestEntity(
+        ['donkey', 'mule'],
+        DUPE.minecartRadius
+      );
+    }
+
+    if (!skyDonkey) {
+      throw new Error('Donkey was not found near the sky minecart');
+    }
+
+    dupeLog(
+      `Found donkey at sky: ${skyDonkey.position.x.toFixed(1)}, ${skyDonkey.position.y.toFixed(1)}, ${skyDonkey.position.z.toFixed(1)}. Opening its GUI...`,
+      'status'
+    );
+
+    dupeSetState('OPEN_SKY_DONKEY_GUI');
+    win = await dupeOpenDonkey(skyDonkey);
+  } else {
+    win = bot.currentWindow;
+    dupeLog('Donkey GUI was already open at sky.', 'status');
+  }
+
   dupeSetState('WAIT_GUI_SKY');
   win = await dupeWaitForSkyGui();
 
