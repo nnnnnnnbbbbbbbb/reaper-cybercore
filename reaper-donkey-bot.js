@@ -799,6 +799,12 @@ input.addEventListener('keydown', (e) => {
 // DASHBOARD HELPERS
 // --------------------------------------------------
 
+// Promise-based delay used by the donkey state machine.
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+
 function uiLog(text, type = 'srv') {
   io.emit('botLog', { text, type });
 }
