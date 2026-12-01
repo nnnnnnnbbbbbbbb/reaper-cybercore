@@ -1498,70 +1498,95 @@ async function dupeRunCycle() {
     'status'
   );
 
-  // Fast sequence: sneak, interact once, and immediately issue /home sky.
-  // Start listening for the first donkey GUI, but do not wait for it before TP.
-  dupeSetState('INTERACT_DONKEY_AT_CHEST');
-  bot.setControlState('sneak', true);
-  const firstChestGuiResult = dupeWaitForDonkeyWindow(180000).then(
-    win => ({ win }),
-    error => ({ error })
-  );
-  const origin = bot.entity.position.clone();
-  await dupeInteractEntity(donkey);
-  dupeLog('Single sneaking donkey interaction sent; immediately issuing sky home.', 'status');
 
-  dupeSetState('TP_SKY');
-  bot.chat(`/home ${DUPE.skyHome}`);
-  dupeLog(`Sent /home ${DUPE.skyHome} immediately after donkey interaction`);
+  // First test: try opening the donkey GUI normally at /home chest.
+  // If it opens, use it directly and skip /home sky + minecart.
+  // If it does not open, continue with the existing sky/minecart fallback.
+  let win = null;
+  let normalGuiOpened = false;
 
-  dupeSetState('WAIT_ARRIVE');
-  await dupeWaitForTeleport(origin, 'sky');
-
-  // As soon as teleport displacement is detected, mount the minecart.
-  bot.setControlState('sneak', false);
-  dupeSetState('MOUNT_MINECART');
-  await dupeMountMinecart();
-
-  // Only after reaching sky and mounting, wait for the first donkey GUI.
-  dupeSetState('WAIT_FIRST_DONKEY_GUI');
-  const firstChestGuiOutcome = await firstChestGuiResult;
-  if (!dupeIsDonkeyWindow(firstChestGuiOutcome.win)) {
-    throw new Error(`First donkey GUI did not open: ${firstChestGuiOutcome.error?.message || 'unknown window'}`);
+  dupeSetState('TEST_NORMAL_DONKEY_GUI');
+  try {
+    win = await dupeOpenDonkey(donkey);
+    normalGuiOpened = true;
+    dupeLog('Normal donkey GUI opened at chest home; skipping /home sky and minecart sequence.', 'status');
+  } catch (error) {
+    dupeLog('Normal donkey GUI test failed: ' + error.message + '. Switching to sky/minecart fallback.', 'err');
+    try {
+      if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    } catch (_) {}
+    try { bot.setControlState('sneak', false); } catch (_) {}
   }
-  dupeLog(`First donkey GUI detected after minecart mount (${firstChestGuiOutcome.win.slots.length} slots).`, 'status');
 
-  dupeSetState('FIND_DONKEY_SKY');
-  let skyDonkey = dupeNearestEntity(
-    ['donkey', 'mule'],
-    DUPE.minecartRadius
-  );
-
-  if (!skyDonkey) {
-    dupeLog('Waiting for the donkey entity to load near the sky minecart...');
-    await dupeWaitFor(
-      () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
-      Math.max(DUPE.timeoutTicks * 50, 30000),
-      'donkey near the sky minecart'
+  if (!normalGuiOpened) {
+    // Original fallback: interact once, immediately teleport to sky,
+    // mount the minecart, then wait for the donkey GUI.
+    dupeSetState('INTERACT_DONKEY_AT_CHEST');
+    bot.setControlState('sneak', true);
+    const firstChestGuiResult = dupeWaitForDonkeyWindow(180000).then(
+      win => ({ win }),
+      error => ({ error })
     );
-    skyDonkey = dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius);
-  }
+    const origin = bot.entity.position.clone();
+    await dupeInteractEntity(donkey);
+    dupeLog('Single sneaking donkey interaction sent; immediately issuing sky home.', 'status');
 
-  if (!skyDonkey) {
-    throw new Error('Donkey was not found near the sky minecart');
-  }
+    dupeSetState('TP_SKY');
+    bot.chat('/home ' + DUPE.skyHome);
+    dupeLog('Sent /home ' + DUPE.skyHome + ' immediately after donkey interaction');
 
-  // ESC closes the first GUI. Prefer the next donkey GUI opened by the server;
-  // if none arrives, open the donkey GUI at sky normally.
-  dupeSetState('CLOSE_FIRST_GUI_AND_WAIT_FOR_SECOND');
-  let win = await dupeCloseAndWaitForNextDonkeyWindow(180000);
+    dupeSetState('WAIT_ARRIVE');
+    await dupeWaitForTeleport(origin, 'sky');
 
-  if (!dupeIsDonkeyWindow(win)) {
-    dupeSetState('OPEN_SKY_DONKEY_GUI');
-    win = await dupeOpenDonkey(skyDonkey);
+    bot.setControlState('sneak', false);
+    dupeSetState('MOUNT_MINECART');
+    await dupeMountMinecart();
+
+    dupeSetState('WAIT_FIRST_DONKEY_GUI');
+    const firstChestGuiOutcome = await firstChestGuiResult;
+    if (!dupeIsDonkeyWindow(firstChestGuiOutcome.win)) {
+      throw new Error('First donkey GUI did not open: ' + (firstChestGuiOutcome.error?.message || 'unknown window'));
+    }
+    dupeLog('First donkey GUI detected after minecart mount (' + firstChestGuiOutcome.win.slots.length + ' slots).', 'status');
+
+    dupeSetState('FIND_DONKEY_SKY');
+    let skyDonkey = dupeNearestEntity(
+      ['donkey', 'mule'],
+      DUPE.minecartRadius
+    );
+
+    if (!skyDonkey) {
+      dupeLog('Waiting for the donkey entity to load near the sky minecart...');
+      await dupeWaitFor(
+        () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
+        Math.max(DUPE.timeoutTicks * 50, 30000),
+        'donkey near the sky minecart'
+      );
+      skyDonkey = dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius);
+    }
+
+    if (!skyDonkey) {
+      throw new Error('Donkey was not found near the sky minecart');
+    }
+
+    // ESC closes the first GUI. Prefer the next donkey GUI opened by the server;
+    // if none arrives, open the donkey GUI at sky normally.
+    dupeSetState('CLOSE_FIRST_GUI_AND_WAIT_FOR_SECOND');
+    win = await dupeCloseAndWaitForNextDonkeyWindow(180000);
+
+    if (!dupeIsDonkeyWindow(win)) {
+      dupeSetState('OPEN_SKY_DONKEY_GUI');
+      win = await dupeOpenDonkey(skyDonkey);
+    }
+
+    if (!dupeIsDonkeyWindow(win) || !dupeIsDonkeyWindow(bot.currentWindow)) {
+      throw new Error('No usable second donkey GUI is open at sky');
+    }
+    win = bot.currentWindow;
   }
 
   if (!dupeIsDonkeyWindow(win) || !dupeIsDonkeyWindow(bot.currentWindow)) {
-    throw new Error('No usable second donkey GUI is open at sky');
+    throw new Error('No usable donkey GUI is open for inventory transfer');
   }
   win = bot.currentWindow;
 
