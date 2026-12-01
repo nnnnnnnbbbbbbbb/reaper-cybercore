@@ -1459,13 +1459,10 @@ async function dupeRunCycle() {
     'status'
   );
 
-  dupeSetState('CLICK / OPEN_GROUND_GUI');
-  let win = await dupeOpenDonkey(donkey);
-
-  if (dupeCyclesDone === 0 && DUPE.fillFirst) {
-    dupeSetState('FILL_FIRST_PASS');
-    await dupeFillFirstPass(win);
-  }
+  // Locate the donkey at chest, but do not open its GUI yet.
+  // The required order is: /home sky -> mount minecart -> open donkey GUI.
+  dupeSetState('DONKEY_LOCATED_AT_CHEST');
+  dupeLog('Donkey located at chest; leaving its GUI closed until sky.', 'status');
 
   await dupeSleepTicks(DUPE.afterGuiTicks);
   dupeCheck();
@@ -1483,14 +1480,65 @@ async function dupeRunCycle() {
   dupeSetState('MOUNT_MINECART');
   await dupeMountMinecart();
 
-  // Keep using the donkey GUI opened at /home chest. Do not search for
-  // another donkey at sky; the requested sequence is click -> /home sky ->
-  // mount minecart -> transfer all chest contents into the player inventory.
-  dupeSetState('USE_OPEN_DONKEY_GUI');
-  win = bot.currentWindow || win;
-  if (!dupeIsDonkeyWindow(win) || bot.currentWindow !== win) {
-    throw new Error('The donkey GUI opened at chest did not remain open after /home sky and minecart mounting');
+  // Only interact with the donkey after reaching sky and mounting the cart.
+  dupeSetState('FIND_DONKEY_SKY');
+  let skyDonkey = dupeNearestEntity(
+    ['donkey', 'mule'],
+    DUPE.minecartRadius
+  );
+
+  if (!skyDonkey) {
+    dupeLog('Waiting up to 30 seconds for the donkey entity to load near the sky minecart...');
+    try {
+      await dupeWaitFor(
+        () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
+        Math.max(DUPE.timeoutTicks * 50, 30000),
+        'donkey near the sky minecart'
+      );
+    } catch (error) {
+      const nearby = Object.values(bot.entities || {})
+        .filter(entity => entity?.position)
+        .map(entity => ({
+          name: entity.name || entity.displayName || 'unknown',
+          distance: bot.entity.position.distanceTo(entity.position)
+        }))
+        .filter(entity => entity.distance <= DUPE.minecartRadius)
+        .sort((x, y) => x.distance - y.distance)
+        .slice(0, 15)
+        .map(entity => `${entity.name} (${entity.distance.toFixed(1)} blocks)`);
+
+      dupeLog(
+        nearby.length
+          ? `Sky-area entities: ${nearby.join(', ')}`
+          : 'No entities are currently loaded within 64 blocks of the sky minecart.',
+        'err'
+      );
+      throw error;
+    }
+
+    skyDonkey = dupeNearestEntity(
+      ['donkey', 'mule'],
+      DUPE.minecartRadius
+    );
   }
+
+  if (!skyDonkey) {
+    throw new Error('Donkey was not found near the sky minecart');
+  }
+
+  dupeLog(
+    `Found donkey at sky: ${skyDonkey.position.x.toFixed(1)}, ${skyDonkey.position.y.toFixed(1)}, ${skyDonkey.position.z.toFixed(1)}. Opening its GUI now...`,
+    'status'
+  );
+
+  dupeSetState('OPEN_SKY_DONKEY_GUI');
+  let win = await dupeOpenDonkey(skyDonkey);
+
+  dupeSetState('WAIT_GUI_SKY');
+  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+    throw new Error('Donkey GUI did not remain open after interaction at sky');
+  }
+  win = bot.currentWindow;
 
   dupeSetState('TRANSFER_TO_INVENTORY');
   await dupeTakeContents(win);
