@@ -1502,7 +1502,7 @@ async function dupeRunCycle() {
   // Start listening for the first donkey GUI, but do not wait for it before TP.
   dupeSetState('INTERACT_DONKEY_AT_CHEST');
   bot.setControlState('sneak', true);
-  const firstChestGuiResult = dupeWaitForDonkeyWindow(15000).then(
+  const firstChestGuiResult = dupeWaitForDonkeyWindow(180000).then(
     win => ({ win }),
     error => ({ error })
   );
@@ -1553,7 +1553,7 @@ async function dupeRunCycle() {
   // ESC closes the first GUI. Prefer the next donkey GUI opened by the server;
   // if none arrives, open the donkey GUI at sky normally.
   dupeSetState('CLOSE_FIRST_GUI_AND_WAIT_FOR_SECOND');
-  let win = await dupeCloseAndWaitForNextDonkeyWindow(5000);
+  let win = await dupeCloseAndWaitForNextDonkeyWindow(180000);
 
   if (!dupeIsDonkeyWindow(win)) {
     dupeSetState('OPEN_SKY_DONKEY_GUI');
