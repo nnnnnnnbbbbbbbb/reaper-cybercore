@@ -1563,6 +1563,15 @@ async function startDupe() {
   dupeLog(`Started. Homes: ${DUPE.donkeyHome} -> ${DUPE.skyHome}`, 'status');
 
   try {
+    // Pre-flight: if the bot was left riding from a previous run,
+    // exit the minecart before beginning the normal donkey-home cycle.
+    if (bot.vehicle) {
+      dupeSetState('START_DISMOUNT');
+      await dupeDismountMinecart();
+      await sleep(300);
+    }
+
+    dupeSetState('READY');
     while (dupeRunning && !dupeStopRequested &&
       (DUPE.loops === 0 || dupeCyclesDone < DUPE.loops)) {
       await dupeRunCycle();
