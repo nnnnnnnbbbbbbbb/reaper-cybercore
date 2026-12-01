@@ -46,14 +46,6 @@ let dupeRunning = false;
 let dupeStopRequested = false;
 let dupeCyclesDone = 0;
 let dupeState = 'IDLE';
-let dupePacketHold = false;
-let dupePacketQueue = [];
-let dupePacketClient = null;
-const DUPE_GUI_PACKETS = new Set([
-  'open_screen', 'open_horse_window', 'horse_screen_open',
-  'window_items', 'set_slot', 'container_set_content',
-  'container_set_slot', 'close_window', 'close_container'
-]);
 
 // --------------------------------------------------
 // CYBERTECH DASHBOARD
@@ -887,35 +879,6 @@ function createBotInstance() {
 
   bot = mineflayer.createBot(config);
 
-  // Experimental inbound GUI packet buffer. Only GUI/window packets are
-  // delayed; teleport, movement, entity and passenger/mount packets pass through.
-  dupePacketClient = bot._client;
-  dupePacketHold = false;
-  dupePacketQueue = [];
-  if (dupePacketClient && !dupePacketClient.__dupePacketBufferInstalled) {
-    const client = dupePacketClient;
-    const originalEmit = client.emit;
-    client.__dupeOriginalEmit = originalEmit;
-    client.emit = function(eventName, ...args) {
-      if (eventName === 'packet' && dupePacketHold) {
-        const packetName = args[1]?.name;
-        if (DUPE_GUI_PACKETS.has(packetName)) {
-          if (!dupeFirstGuiPacketAt) {
-            dupeFirstGuiPacketAt = Date.now();
-            const elapsed = dupeInteractionStartedAt
-              ? dupeFirstGuiPacketAt - dupeInteractionStartedAt
-              : 0;
-            dupeLog(`First GUI packet received: ${packetName} (${elapsed} ms after interaction).`, 'status');
-          }
-          dupePacketQueue.push({ packetName, args });
-          return true;
-        }
-      }
-      return originalEmit.call(this, eventName, ...args);
-    };
-    client.__dupePacketBufferInstalled = true;
-  }
-
   bot._client.on('state', (newState) => {
     if (newState === 'configuration') {
       isShiftingServers = true;
@@ -1033,7 +996,7 @@ function createBotInstance() {
 
 // --------------------------------------------------
 // DONKEY DUPE BOT — port of addon-template-0.1.0.jar
-// One shared Mineflayer connection; no second bot is created.
+// One shared Mineflayer connection; no second bot is created. GUI packets are handled normally.
 // Home locations: donkey-home=chest, sky-home=sky, loops=1,
 // fill-first=false, sneak-ticks=4. Minecraft 1.21.11 addon workflow.
 // --------------------------------------------------
@@ -1058,48 +1021,9 @@ const DUPE = {
   timeoutTicks: 100,
   donkeyRadius: 12,
   minecartRadius: 64,
-  teleportDistance: 100,
-  guiPacketDelayMs: 3000       // Delay GUI packet processing by 3 seconds
-};
+  teleportDistance: 100};
 
 const dupeSleepTicks = ticks => sleep(Math.max(0, ticks) * 50);
-
-let dupeInteractionStartedAt = 0;
-let dupeFirstGuiPacketAt = 0;
-
-function dupeBeginPacketHold() {
-  dupePacketQueue = [];
-  dupeInteractionStartedAt = Date.now();
-  dupeFirstGuiPacketAt = 0;
-  dupePacketHold = true;
-  dupeLog(`GUI packet hold enabled; packets will be replayed after arrival and mount (initial capture window: ${DUPE.guiPacketDelayMs} ms).`, 'status');
-}
-
-function dupeFlushPacketHold() {
-  dupePacketHold = false;
-  const queue = dupePacketQueue.splice(0);
-  const client = dupePacketClient;
-  const originalEmit = client?.__dupeOriginalEmit;
-  if (!client || typeof originalEmit !== 'function') {
-    dupeLog('Cannot replay buffered GUI packets: protocol emitter unavailable.', 'err');
-    return;
-  }
-
-  let replayed = 0;
-  let skippedClose = 0;
-  for (const entry of queue) {
-    // A close packet generated during teleport would immediately close the
-    // replayed window. Skip it for this experiment; the server may still have
-    // invalidated the window, so a successful transfer is not guaranteed.
-    if (entry.packetName === 'close_window' || entry.packetName === 'close_container') {
-      skippedClose++;
-      continue;
-    }
-    originalEmit.call(client, 'packet', ...entry.args);
-    replayed++;
-  }
-  dupeLog(`Released ${replayed} buffered GUI packet(s); skipped ${skippedClose} close packet(s).`, 'status');
-}
 
 function dupeLog(message, type = 'sys') {
   uiLog(`[DONKEY] ${message}`, type);
@@ -1285,6 +1209,39 @@ async function dupeOpenDonkey(entity) {
     }
   }
   throw lastError || new Error('Could not open donkey GUI after five attempts');
+}
+
+async function dupeCloseAndWaitForNextDonkeyWindow(timeoutMs = 5000) {
+  const firstWindow = bot.currentWindow;
+  if (firstWindow) {
+    dupeLog('Closing the first GUI (ESC)...', 'status');
+    const nextWindow = new Promise((resolve) => {
+      let settled = false;
+      const finish = (win) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        bot.removeListener('windowOpen', onOpen);
+        resolve(win || null);
+      };
+      const onOpen = win => {
+        if (dupeIsDonkeyWindow(win)) finish(win);
+      };
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      bot.on('windowOpen', onOpen);
+    });
+
+    bot.closeWindow(firstWindow);
+    const secondWindow = await nextWindow;
+    if (secondWindow) {
+      dupeLog('A second donkey GUI opened after ESC.', 'status');
+      return secondWindow;
+    }
+    dupeLog('No second GUI arrived after ESC.', 'err');
+  } else {
+    dupeLog('No first GUI was open to close with ESC.', 'err');
+  }
+  return null;
 }
 
 function dupeChestBounds(win) {
@@ -1534,28 +1491,11 @@ async function dupeRunCycle() {
     'status'
   );
 
-  // Open the donkey GUI at chest, but hold its inbound GUI packets while
-  // teleporting and mounting. All non-GUI packets continue normally.
-  dupeSetState('HOLD_GUI_PACKETS_AT_CHEST');
-  dupeBeginPacketHold();
+  // Interact with the donkey at chest, then immediately issue the sky home.
+  // No GUI packet interception, buffering, replay, or artificial delay is used.
+  dupeSetState('INTERACT_DONKEY_AT_CHEST');
   await dupeInteractEntity(donkey);
-  dupeLog('Donkey interaction sent; waiting for the configured GUI packet delay...', 'status');
-  await sleep(DUPE.guiPacketDelayMs);
-  dupeCheck();
-  const firstPacketMs = dupeFirstGuiPacketAt && dupeInteractionStartedAt
-    ? dupeFirstGuiPacketAt - dupeInteractionStartedAt
-    : null;
-  dupeLog(
-    `GUI delay finished: captured ${dupePacketQueue.length} GUI packet(s)` +
-    (firstPacketMs === null ? '; no recognised GUI packet arrived.' : `; first packet arrived after ${firstPacketMs} ms.`),
-    firstPacketMs === null ? 'err' : 'status'
-  );
-
-  // Keep the donkey GUI packets queued while travelling to sky and mounting.
-  // Only replay them after the bot has arrived and mounted; this is experimental
-  // client-side packet replay and does not guarantee the server keeps the window.
-  dupeLog('GUI packets remain held; travelling to sky before replay.', 'status');
-  await dupeSleepTicks(DUPE.afterGuiTicks);
+  dupeLog('Donkey interaction sent; immediately sending sky home.', 'status');
 
   const origin = bot.entity.position.clone();
   dupeSetState('TP_SKY');
@@ -1565,26 +1505,11 @@ async function dupeRunCycle() {
 
   dupeSetState('WAIT_ARRIVE');
   await dupeWaitForTeleport(origin, 'sky');
-  await dupeSleepTicks(DUPE.arriveTicks);
 
+  // Mount as soon as the sky teleport is detected.
   dupeSetState('MOUNT_MINECART');
   await dupeMountMinecart();
 
-  // Replay the GUI packets only after arriving at sky and mounting the minecart.
-  dupeSetState('RELEASE_GUI_AT_SKY');
-  dupeFlushPacketHold();
-  await sleep(500);
-  dupeCheck();
-
-  // Check whether the replayed window is usable before attempting transfer.
-  dupeSetState('CHECK_REPLAYED_DONKEY_GUI');
-  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
-    dupeLog('Buffered packets did not restore a donkey GUI; falling back to a fresh GUI open at sky.', 'err');
-    dupePacketHold = false;
-    dupePacketQueue = [];
-  }
-
-  // If the server invalidated the old window during teleport, reopen normally.
   dupeSetState('FIND_DONKEY_SKY');
   let skyDonkey = dupeNearestEntity(
     ['donkey', 'mule'],
@@ -1592,61 +1517,31 @@ async function dupeRunCycle() {
   );
 
   if (!skyDonkey) {
-    dupeLog('Waiting up to 30 seconds for the donkey entity to load near the sky minecart...');
-    try {
-      await dupeWaitFor(
-        () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
-        Math.max(DUPE.timeoutTicks * 50, 30000),
-        'donkey near the sky minecart'
-      );
-    } catch (error) {
-      const nearby = Object.values(bot.entities || {})
-        .filter(entity => entity?.position)
-        .map(entity => ({
-          name: entity.name || entity.displayName || 'unknown',
-          distance: bot.entity.position.distanceTo(entity.position)
-        }))
-        .filter(entity => entity.distance <= DUPE.minecartRadius)
-        .sort((x, y) => x.distance - y.distance)
-        .slice(0, 15)
-        .map(entity => `${entity.name} (${entity.distance.toFixed(1)} blocks)`);
-
-      dupeLog(
-        nearby.length
-          ? `Sky-area entities: ${nearby.join(', ')}`
-          : 'No entities are currently loaded within 64 blocks of the sky minecart.',
-        'err'
-      );
-      throw error;
-    }
-
-    skyDonkey = dupeNearestEntity(
-      ['donkey', 'mule'],
-      DUPE.minecartRadius
+    dupeLog('Waiting for the donkey entity to load near the sky minecart...');
+    await dupeWaitFor(
+      () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
+      Math.max(DUPE.timeoutTicks * 50, 30000),
+      'donkey near the sky minecart'
     );
+    skyDonkey = dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius);
   }
 
   if (!skyDonkey) {
     throw new Error('Donkey was not found near the sky minecart');
   }
 
-  dupeLog(
-    `Found donkey at sky: ${skyDonkey.position.x.toFixed(1)}, ${skyDonkey.position.y.toFixed(1)}, ${skyDonkey.position.z.toFixed(1)}. Opening its GUI now...`,
-    'status'
-  );
+  // ESC closes the first GUI. Prefer the next donkey GUI opened by the server;
+  // if none arrives, open the donkey GUI at sky normally.
+  dupeSetState('CLOSE_FIRST_GUI_AND_WAIT_FOR_SECOND');
+  let win = await dupeCloseAndWaitForNextDonkeyWindow(5000);
 
-  let win;
-  if (dupeIsDonkeyWindow(bot.currentWindow)) {
-    win = bot.currentWindow;
-    dupeLog('Using the replayed donkey GUI packet state.', 'status');
-  } else {
+  if (!dupeIsDonkeyWindow(win)) {
     dupeSetState('OPEN_SKY_DONKEY_GUI');
     win = await dupeOpenDonkey(skyDonkey);
   }
 
-  dupeSetState('WAIT_GUI_SKY');
-  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
-    throw new Error('No usable donkey GUI is open at sky');
+  if (!dupeIsDonkeyWindow(win) || !dupeIsDonkeyWindow(bot.currentWindow)) {
+    throw new Error('No usable second donkey GUI is open at sky');
   }
   win = bot.currentWindow;
 
@@ -1700,8 +1595,6 @@ async function startDupe() {
       dupeLog('Stopped by operator.', 'err');
     }
   } finally {
-    dupePacketHold = false;
-    dupePacketQueue = [];
     dupeRunning = false;
     dupeStopRequested = false;
     try { bot?.setControlState('sneak', false); } catch (_) {}
