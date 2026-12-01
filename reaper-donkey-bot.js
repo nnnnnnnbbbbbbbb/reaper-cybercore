@@ -1040,8 +1040,18 @@ function dupeNearestEntity(names, radius) {
 
   for (const entity of Object.values(bot.entities)) {
     if (!entity?.position) continue;
-    const name = String(entity.name || '').toLowerCase();
-    if (!accepted.has(name)) continue;
+
+    // Mineflayer builds may expose the mob name in different entity fields.
+    const candidates = [entity.name, entity.displayName, entity.mobType]
+      .filter(value => value !== undefined && value !== null)
+      .map(value => String(value).toLowerCase());
+
+    const matches = candidates.some(value =>
+      accepted.has(value) ||
+      [...accepted].some(name => value.endsWith(':' + name))
+    );
+    if (!matches) continue;
+
     const distance = bot.entity.position.distanceTo(entity.position);
     if (distance < bestDistance) {
       bestDistance = distance;
@@ -1326,12 +1336,50 @@ async function dupeDropContents(win) {
 async function dupeRunCycle() {
   dupeCheck();
 
-  dupeSetState('SNEAK / FIND_DONKEY');
+  // Always travel to the configured donkey home before searching.
+  // Previously the bot searched around its current position, even if it
+  // had not yet travelled to /home chest.
+  dupeSetState('TP_DONKEY_HOME');
+  bot.chat(`/home ${DUPE.donkeyHome}`);
+  dupeLog(`Sent /home ${DUPE.donkeyHome}; searching for a donkey nearby...`);
+
+  dupeSetState('FIND_DONKEY');
   let donkey = dupeFindDonkey();
   if (!donkey) {
-    await dupeWaitFor(() => !!dupeFindDonkey(), DUPE.timeoutTicks * 50, 'donkey near home');
+    try {
+      await dupeWaitFor(
+        () => !!dupeFindDonkey(),
+        Math.max(DUPE.timeoutTicks * 50, 15000),
+        `donkey near /home ${DUPE.donkeyHome}`
+      );
+    } catch (error) {
+      const nearby = Object.values(bot.entities || {})
+        .filter(entity => entity?.position)
+        .map(entity => ({
+          name: entity.name || entity.displayName || 'unknown',
+          distance: bot.entity.position.distanceTo(entity.position)
+        }))
+        .filter(entity => entity.distance <= 24)
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, 12)
+        .map(entity => `${entity.name} (${entity.distance.toFixed(1)} blocks)`);
+
+      dupeLog(
+        nearby.length
+          ? `Nearby entities: ${nearby.join(', ')}`
+          : 'No entities are currently loaded within 24 blocks.',
+        'err'
+      );
+      throw error;
+    }
     donkey = dupeFindDonkey();
   }
+
+  if (!donkey) throw new Error('Donkey entity was not detected near the donkey home');
+  dupeLog(
+    `Found ${donkey.name || donkey.displayName || 'donkey'} at ${donkey.position.x.toFixed(1)}, ${donkey.position.y.toFixed(1)}, ${donkey.position.z.toFixed(1)}.`,
+    'status'
+  );
 
   dupeSetState('CLICK / OPEN_GROUND_GUI');
   let win = await dupeOpenDonkey(donkey);
