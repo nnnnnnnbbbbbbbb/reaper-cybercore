@@ -1491,12 +1491,34 @@ async function dupeRunCycle() {
     );
 
     if (!skyDonkey) {
-      dupeLog('Waiting for the donkey entity to load near the sky minecart...');
-      await dupeWaitFor(
-        () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
-        DUPE.timeoutTicks * 50,
-        'donkey near the sky minecart'
-      );
+      dupeLog('Waiting up to 30 seconds for the donkey entity to load near the sky minecart...');
+
+      try {
+        await dupeWaitFor(
+          () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
+          Math.max(DUPE.timeoutTicks * 50, 30000),
+          'donkey near the sky minecart'
+        );
+      } catch (error) {
+        const nearby = Object.values(bot.entities || {})
+          .filter(entity => entity?.position)
+          .map(entity => ({
+            name: entity.name || entity.displayName || 'unknown',
+            distance: bot.entity.position.distanceTo(entity.position)
+          }))
+          .filter(entity => entity.distance <= DUPE.minecartRadius)
+          .sort((a, b) => a.distance - b.distance)
+          .slice(0, 15)
+          .map(entity => `${entity.name} (${entity.distance.toFixed(1)} blocks)`);
+
+        dupeLog(
+          nearby.length
+            ? `Sky-area entities: ${nearby.join(', ')}`
+            : 'No entities are currently loaded within 64 blocks of the sky minecart.',
+          'err'
+        );
+        throw error;
+      }
 
       skyDonkey = dupeNearestEntity(
         ['donkey', 'mule'],
