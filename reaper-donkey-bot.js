@@ -1346,8 +1346,23 @@ async function dupeRunCycle() {
   // Previously the bot searched around its current position, even if it
   // had not yet travelled to /home chest.
   dupeSetState('TP_DONKEY_HOME');
+  const homeCommandSentAt = Date.now();
+  const homeOrigin = bot.entity.position.clone();
   bot.chat(`/home ${DUPE.donkeyHome}`);
-  dupeLog(`Sent /home ${DUPE.donkeyHome}; searching for a donkey nearby...`);
+  dupeLog(`Sent /home ${DUPE.donkeyHome}; waiting for the teleport to register...`);
+
+  // Give the server time to accept and complete /home before checking
+  // nearby entities. Some servers acknowledge the command before the
+  // player position and entity list have finished updating.
+  await sleep(3000);
+  dupeCheck();
+
+  const homeDistance = bot.entity.position.distanceTo(homeOrigin);
+  dupeLog(
+    homeDistance > 8
+      ? `Home teleport movement detected (${homeDistance.toFixed(1)} blocks).`
+      : `No clear position change yet; allowing extra time for /home ${DUPE.donkeyHome}...`
+  );
 
   dupeSetState('FIND_DONKEY');
   let donkey = dupeFindDonkey();
@@ -1355,7 +1370,7 @@ async function dupeRunCycle() {
     try {
       await dupeWaitFor(
         () => !!dupeFindDonkey(),
-        Math.max(DUPE.timeoutTicks * 50, 15000),
+        Math.max(DUPE.timeoutTicks * 50, 30000),
         `donkey near /home ${DUPE.donkeyHome}`
       );
     } catch (error) {
