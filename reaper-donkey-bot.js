@@ -1119,25 +1119,15 @@ function dupeFaceEntity(entity) {
   return bot.lookAt(target, true);
 }
 
-// The addon first aims at the entity's bounding-box centre, then sends
-// the entity-at-position interaction and the normal entity interaction.
-// This mirrors its fallback path when the crosshair does not directly hit.
+// Send exactly one normal entity interaction. The donkey path enables sneak
+// first so the interaction opens its inventory instead of mounting the donkey.
 async function dupeInteractEntity(entity) {
   dupeCheck();
   await dupeFaceEntity(entity);
-  const target = entity.position.offset(0, (Number(entity.height) || 1) * 0.5, 0);
-
-  if (typeof bot.activateEntityAt === 'function') {
-    try { bot.activateEntityAt(entity, target); } catch (error) {
-      dupeLog(`Interact-at fallback: ${error.message}`, 'err');
-    }
-  }
-
-  if (typeof bot.activateEntity === 'function') {
-    bot.activateEntity(entity);
-  } else {
+  if (typeof bot.activateEntity !== 'function') {
     throw new Error('This Mineflayer build has no activateEntity method');
   }
+  bot.activateEntity(entity);
 }
 
 function dupeWaitForDonkeyWindow(timeoutMs = 5000) {
@@ -1335,6 +1325,11 @@ async function dupeDismountMinecart() {
   throw new Error('Still mounted in the minecart after three dismount attempts');
 }
 
+function dupeIsMinecartVehicle() {
+  const name = String(bot.vehicle?.name || '').toLowerCase();
+  return name === 'minecart' || name.endsWith('_minecart');
+}
+
 async function dupeMountMinecart() {
   const started = Date.now();
   let attempts = 0;
@@ -1343,9 +1338,17 @@ async function dupeMountMinecart() {
   while (Date.now() - started < DUPE.timeoutTicks * 50) {
     dupeCheck();
     checks++;
-    if (bot.vehicle) {
+    if (dupeIsMinecartVehicle()) {
       dupeLog('Mounted the minecart.', 'status');
       return;
+    }
+
+    // Do not mistake a donkey (or another mount) for the minecart.
+    if (bot.vehicle) {
+      dupeLog(`Still riding ${bot.vehicle.name || 'another entity'}; dismounting before minecart interaction.`);
+      if (typeof bot.dismount === 'function') bot.dismount();
+      await sleep(250);
+      continue;
     }
 
     const cart = dupeFindMinecart();
@@ -1495,22 +1498,23 @@ async function dupeRunCycle() {
     'status'
   );
 
-  // Interact with the donkey at chest, then immediately issue the sky home.
-  // No GUI packet interception, buffering, replay, or artificial delay is used.
+  // Sneak-right-click once so the donkey opens its inventory instead of mounting.
+  // Then send /home sky immediately; do not intercept or buffer GUI packets.
   dupeSetState('INTERACT_DONKEY_AT_CHEST');
+  bot.setControlState('sneak', true);
   await dupeInteractEntity(donkey);
-  dupeLog('Donkey interaction sent; immediately sending sky home.', 'status');
+  dupeLog('Single sneaking donkey interaction sent; immediately sending sky home.', 'status');
 
   const origin = bot.entity.position.clone();
   dupeSetState('TP_SKY');
-  bot.setControlState('sneak', false);
   bot.chat(`/home ${DUPE.skyHome}`);
   dupeLog(`Sent /home ${DUPE.skyHome}`);
 
   dupeSetState('WAIT_ARRIVE');
   await dupeWaitForTeleport(origin, 'sky');
 
-  // Mount as soon as the sky teleport is detected.
+  // Release sneak after teleport, then mount the minecart (not the donkey).
+  bot.setControlState('sneak', false);
   dupeSetState('MOUNT_MINECART');
   await dupeMountMinecart();
 
