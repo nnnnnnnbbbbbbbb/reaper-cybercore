@@ -1048,7 +1048,7 @@ function dupeNearestEntity(names, radius) {
     if (!entity?.position) continue;
 
     // Mineflayer builds may expose the mob name in different entity fields.
-    const candidates = [entity.name, entity.displayName, entity.mobType]
+    const candidates = [entity.name, entity.displayName]
       .filter(value => value !== undefined && value !== null)
       .map(value => String(value).toLowerCase());
 
