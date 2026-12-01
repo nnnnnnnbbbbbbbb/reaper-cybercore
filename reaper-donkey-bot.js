@@ -1072,7 +1072,7 @@ function dupeBeginPacketHold() {
   dupeInteractionStartedAt = Date.now();
   dupeFirstGuiPacketAt = 0;
   dupePacketHold = true;
-  dupeLog(`GUI packet delay enabled (${DUPE.guiPacketDelayMs} ms); teleport and mount packets remain live.`, 'status');
+  dupeLog(`GUI packet hold enabled; packets will be replayed after arrival and mount (initial capture window: ${DUPE.guiPacketDelayMs} ms).`, 'status');
 }
 
 function dupeFlushPacketHold() {
@@ -1551,12 +1551,10 @@ async function dupeRunCycle() {
     firstPacketMs === null ? 'err' : 'status'
   );
 
-  // Release only GUI packets after the configured delay. Teleport and mount
-  // packets were never held, so their timing remains unaffected.
-  dupeSetState('RELEASE_DELAYED_GUI');
-  dupeFlushPacketHold();
-  await sleep(500);
-  dupeCheck();
+  // Keep the donkey GUI packets queued while travelling to sky and mounting.
+  // Only replay them after the bot has arrived and mounted; this is experimental
+  // client-side packet replay and does not guarantee the server keeps the window.
+  dupeLog('GUI packets remain held; travelling to sky before replay.', 'status');
   await dupeSleepTicks(DUPE.afterGuiTicks);
 
   const origin = bot.entity.position.clone();
@@ -1572,8 +1570,13 @@ async function dupeRunCycle() {
   dupeSetState('MOUNT_MINECART');
   await dupeMountMinecart();
 
-  // The delayed GUI packets were already released before teleporting.
-  // Check whether the window survived the trip to sky before attempting transfer.
+  // Replay the GUI packets only after arriving at sky and mounting the minecart.
+  dupeSetState('RELEASE_GUI_AT_SKY');
+  dupeFlushPacketHold();
+  await sleep(500);
+  dupeCheck();
+
+  // Check whether the replayed window is usable before attempting transfer.
   dupeSetState('CHECK_REPLAYED_DONKEY_GUI');
   if (!dupeIsDonkeyWindow(bot.currentWindow)) {
     dupeLog('Buffered packets did not restore a donkey GUI; falling back to a fresh GUI open at sky.', 'err');
