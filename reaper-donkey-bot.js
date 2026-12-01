@@ -1246,6 +1246,59 @@ async function dupeWaitForTeleport(origin, label) {
   }, timeoutMs, `${label} teleport (100-block displacement)`);
 }
 
+async function dupeDismountMinecart() {
+  dupeCheck();
+
+  if (!bot.vehicle) {
+    dupeLog('Already out of the minecart.', 'status');
+    return;
+  }
+
+  dupeLog('Requesting minecart dismount...');
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    dupeCheck();
+
+    // Prefer Mineflayer's public dismount method.
+    if (typeof bot.dismount === 'function') {
+      try {
+        bot.dismount();
+      } catch (error) {
+        dupeLog(`Dismount method attempt ${attempt} failed: ${error.message}`, 'err');
+      }
+    }
+
+    // Wait for the server to confirm that the vehicle relationship ended.
+    try {
+      await dupeWaitFor(
+        () => !bot.vehicle,
+        2000,
+        'minecart dismount'
+      );
+      dupeLog('Successfully exited the minecart.', 'status');
+      return;
+    } catch (_) {
+      // Retry below; the server may not have processed the first request yet.
+    }
+
+    // Protocol fallback: the dismount flag is bit 1 (value 0x02).
+    if (bot.vehicle && bot._client?.state === 'play') {
+      try {
+        bot._client.write('steer_vehicle', {
+          sideways: 0,
+          forward: 0,
+          flags: 0x02
+        });
+      } catch (error) {
+        dupeLog(`Dismount packet fallback failed: ${error.message}`, 'err');
+      }
+    }
+
+    await sleep(300);
+  }
+
+  throw new Error('Still mounted in the minecart after three dismount attempts');
+}
+
 async function dupeMountMinecart() {
   const started = Date.now();
   let attempts = 0;
@@ -1478,7 +1531,7 @@ async function dupeRunCycle() {
   await dupeSleepTicks(DUPE.afterDropTicks);
 
   dupeSetState('DISMOUNT');
-  if (typeof bot.dismount === 'function') bot.dismount();
+  await dupeDismountMinecart();
   await dupeSleepTicks(DUPE.beforeHomeTicks);
 
   dupeSetState('TP_HOME');
@@ -1527,6 +1580,13 @@ async function startDupe() {
     try { bot?.setControlState('sneak', false); } catch (_) {}
     try { bot?.clearControlStates(); } catch (_) {}
     try { if (bot?.currentWindow) bot.closeWindow(bot.currentWindow); } catch (_) {}
+    if (bot?.vehicle && bot._client?.state === 'play' && isFullyLoaded && !isShiftingServers) {
+      try {
+        await dupeDismountMinecart();
+      } catch (error) {
+        dupeLog(`Final dismount warning: ${error.message}`, 'err');
+      }
+    }
     dupeSetState('IDLE');
   }
 }
