@@ -1491,7 +1491,12 @@ io.on('connection', (socket) => {
 // --------------------------------------------------
 
 server.listen(PORT, () => {
-  console.log(`Dashboard running on port ${PORT}`);
+  console.log('======================================');
+  console.log('          REAPER // CYBERCORE');
+  console.log('======================================');
+  console.log(`Minecraft version: ${config.version}`);
+  console.log(`Dashboard: http://localhost:${PORT}`);
+  console.log('======================================');
 
   createBotInstance();
 });
