@@ -1018,10 +1018,10 @@ const DUPE = {
   returnTicks: 15,
   skyGuiTimeoutTicks: 600,
   emptyGraceTicks: 60,
-  timeoutTicks: 100,
+  timeoutTicks: 200,          // Allow up to 10 seconds for server home teleport.
   donkeyRadius: 12,
   minecartRadius: 64,
-  teleportDistance: 100};
+  teleportDistance: 8};        // Sky home may be less than 100 blocks away.
 
 const dupeSleepTicks = ticks => sleep(Math.max(0, ticks) * 50);
 
@@ -1272,10 +1272,14 @@ async function dupeFillFirstPass(win) {
 
 async function dupeWaitForTeleport(origin, label) {
   const timeoutMs = DUPE.timeoutTicks * 50;
+  let lastDistance = 0;
   await dupeWaitFor(() => {
     const pos = bot.entity?.position;
-    return !!pos && pos.distanceTo(origin) >= DUPE.teleportDistance;
-  }, timeoutMs, `${label} teleport (100-block displacement)`);
+    if (!pos) return false;
+    lastDistance = pos.distanceTo(origin);
+    return lastDistance >= DUPE.teleportDistance;
+  }, timeoutMs, `${label} teleport (${DUPE.teleportDistance}-block displacement; last movement ${lastDistance.toFixed(1)} blocks)`);
+  dupeLog(`${label} teleport movement detected (${lastDistance.toFixed(1)} blocks).`, 'status');
 }
 
 async function dupeDismountMinecart() {
