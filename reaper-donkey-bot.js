@@ -1498,31 +1498,37 @@ async function dupeRunCycle() {
     'status'
   );
 
-  // First verify that one sneaking interaction really opens the donkey chest.
-  // Do not send /home sky unless the donkey GUI has been confirmed.
+  // Fast sequence: sneak, interact once, and immediately issue /home sky.
+  // Start listening for the first donkey GUI, but do not wait for it before TP.
   dupeSetState('INTERACT_DONKEY_AT_CHEST');
   bot.setControlState('sneak', true);
-  const firstChestGuiPromise = dupeWaitForDonkeyWindow(5000);
-  await dupeInteractEntity(donkey);
-  dupeLog('Single sneaking donkey interaction sent; waiting for chest GUI...', 'status');
-  const firstChestGui = await firstChestGuiPromise;
-  if (!dupeIsDonkeyWindow(firstChestGui)) {
-    throw new Error('Donkey chest GUI was not confirmed; stopping before /home sky.');
-  }
-  dupeLog(`Donkey chest GUI opened successfully (${firstChestGui.slots.length} slots).`, 'status');
-
+  const firstChestGuiResult = dupeWaitForDonkeyWindow(15000).then(
+    win => ({ win }),
+    error => ({ error })
+  );
   const origin = bot.entity.position.clone();
+  await dupeInteractEntity(donkey);
+  dupeLog('Single sneaking donkey interaction sent; immediately issuing sky home.', 'status');
+
   dupeSetState('TP_SKY');
   bot.chat(`/home ${DUPE.skyHome}`);
-  dupeLog(`Donkey GUI confirmed; sent /home ${DUPE.skyHome}`);
+  dupeLog(`Sent /home ${DUPE.skyHome} immediately after donkey interaction`);
 
   dupeSetState('WAIT_ARRIVE');
   await dupeWaitForTeleport(origin, 'sky');
 
-  // Release sneak after teleport, then mount the minecart (not the donkey).
+  // As soon as teleport displacement is detected, mount the minecart.
   bot.setControlState('sneak', false);
   dupeSetState('MOUNT_MINECART');
   await dupeMountMinecart();
+
+  // Only after reaching sky and mounting, wait for the first donkey GUI.
+  dupeSetState('WAIT_FIRST_DONKEY_GUI');
+  const firstChestGuiOutcome = await firstChestGuiResult;
+  if (!dupeIsDonkeyWindow(firstChestGuiOutcome.win)) {
+    throw new Error(`First donkey GUI did not open: ${firstChestGuiOutcome.error?.message || 'unknown window'}`);
+  }
+  dupeLog(`First donkey GUI detected after minecart mount (${firstChestGuiOutcome.win.slots.length} slots).`, 'status');
 
   dupeSetState('FIND_DONKEY_SKY');
   let skyDonkey = dupeNearestEntity(
