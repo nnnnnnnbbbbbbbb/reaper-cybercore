@@ -1498,17 +1498,23 @@ async function dupeRunCycle() {
     'status'
   );
 
-  // Sneak-right-click once so the donkey opens its inventory instead of mounting.
-  // Then send /home sky immediately; do not intercept or buffer GUI packets.
+  // First verify that one sneaking interaction really opens the donkey chest.
+  // Do not send /home sky unless the donkey GUI has been confirmed.
   dupeSetState('INTERACT_DONKEY_AT_CHEST');
   bot.setControlState('sneak', true);
+  const firstChestGuiPromise = dupeWaitForDonkeyWindow(5000);
   await dupeInteractEntity(donkey);
-  dupeLog('Single sneaking donkey interaction sent; immediately sending sky home.', 'status');
+  dupeLog('Single sneaking donkey interaction sent; waiting for chest GUI...', 'status');
+  const firstChestGui = await firstChestGuiPromise;
+  if (!dupeIsDonkeyWindow(firstChestGui)) {
+    throw new Error('Donkey chest GUI was not confirmed; stopping before /home sky.');
+  }
+  dupeLog(`Donkey chest GUI opened successfully (${firstChestGui.slots.length} slots).`, 'status');
 
   const origin = bot.entity.position.clone();
   dupeSetState('TP_SKY');
   bot.chat(`/home ${DUPE.skyHome}`);
-  dupeLog(`Sent /home ${DUPE.skyHome}`);
+  dupeLog(`Donkey GUI confirmed; sent /home ${DUPE.skyHome}`);
 
   dupeSetState('WAIT_ARRIVE');
   await dupeWaitForTeleport(origin, 'sky');
