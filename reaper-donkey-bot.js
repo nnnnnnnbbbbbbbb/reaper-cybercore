@@ -1060,6 +1060,7 @@ const DUPE = {
   minecartRadius: 64,
   teleportDistance: 100,
   guiPacketDelayMs: 3000       // Delay GUI packet processing by 3 seconds
+};
 
 const dupeSleepTicks = ticks => sleep(Math.max(0, ticks) * 50);
 
