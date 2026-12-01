@@ -1360,36 +1360,40 @@ async function dupeWaitForSkyGui() {
   throw new Error('Donkey GUI never appeared at sky');
 }
 
-async function dupeDropContents(win) {
+async function dupeTakeContents(win) {
   const { chestStart, chestEnd } = dupeChestBounds(win);
   await dupeSleepTicks(DUPE.beforeDropTicks);
 
-  let dropped = 0;
+  let moved = 0;
   let passes = 0;
 
-  while (passes < 3) {
+  // QUICK_MOVE transfers each donkey-chest stack into the bot's own inventory.
+  // Repeat because the server may update the window after each click.
+  while (passes < 5) {
     dupeCheck();
+    let movedThisPass = 0;
+
     for (let slot = chestStart; slot < chestEnd; slot++) {
       dupeCheck();
       if (!win.slots[slot]) continue;
-      await bot.clickWindow(slot, 1, 4); // THROW full stack, matching the JAR.
-      dropped++;
+
+      await bot.clickWindow(slot, 0, 1);
+      moved++;
+      movedThisPass++;
       await dupeSleepTicks(DUPE.dropTicks);
     }
 
-    await sleep(150);
+    await sleep(250);
     if (dupeChestIsEmpty(win)) break;
+    if (movedThisPass === 0) break;
     passes++;
-    if (passes < 3) {
-      dupeLog('Chest still has items; retrying remaining slots.');
-      await dupeSleepTicks(3);
-    }
   }
 
   if (!dupeChestIsEmpty(win)) {
-    throw new Error('Donkey chest still contains items after three drop passes');
+    throw new Error('Could not transfer every donkey item; the player inventory may be full');
   }
-  dupeLog(`Drop phase finished; ${dropped} stack-drop action(s).`, 'status');
+
+  dupeLog(`Inventory transfer complete; ${moved} stack(s) moved into the bot inventory.`, 'status');
 }
 
 async function dupeRunCycle() {
@@ -1479,92 +1483,24 @@ async function dupeRunCycle() {
   dupeSetState('MOUNT_MINECART');
   await dupeMountMinecart();
 
-  // Mounting the minecart does not itself open the donkey inventory.
-  // At the sky location, find the transported donkey and interact with it
-  // before waiting for its inventory contents to synchronize.
-  dupeSetState('FIND_DONKEY_SKY');
-
-  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
-    let skyDonkey = dupeNearestEntity(
-      ['donkey', 'mule'],
-      DUPE.minecartRadius
-    );
-
-    if (!skyDonkey) {
-      dupeLog('Waiting up to 30 seconds for the donkey entity to load near the sky minecart...');
-
-      try {
-        await dupeWaitFor(
-          () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
-          Math.max(DUPE.timeoutTicks * 50, 30000),
-          'donkey near the sky minecart'
-        );
-      } catch (error) {
-        const nearby = Object.values(bot.entities || {})
-          .filter(entity => entity?.position)
-          .map(entity => ({
-            name: entity.name || entity.displayName || 'unknown',
-            distance: bot.entity.position.distanceTo(entity.position)
-          }))
-          .filter(entity => entity.distance <= DUPE.minecartRadius)
-          .sort((a, b) => a.distance - b.distance)
-          .slice(0, 15)
-          .map(entity => `${entity.name} (${entity.distance.toFixed(1)} blocks)`);
-
-        dupeLog(
-          nearby.length
-            ? `Sky-area entities: ${nearby.join(', ')}`
-            : 'No entities are currently loaded within 64 blocks of the sky minecart.',
-          'err'
-        );
-        throw error;
-      }
-
-      skyDonkey = dupeNearestEntity(
-        ['donkey', 'mule'],
-        DUPE.minecartRadius
-      );
-    }
-
-    if (!skyDonkey) {
-      throw new Error('Donkey was not found near the sky minecart');
-    }
-
-    dupeLog(
-      `Found donkey at sky: ${skyDonkey.position.x.toFixed(1)}, ${skyDonkey.position.y.toFixed(1)}, ${skyDonkey.position.z.toFixed(1)}. Opening its GUI...`,
-      'status'
-    );
-
-    dupeSetState('OPEN_SKY_DONKEY_GUI');
-    win = await dupeOpenDonkey(skyDonkey);
-  } else {
-    win = bot.currentWindow;
-    dupeLog('Donkey GUI was already open at sky.', 'status');
+  // Keep using the donkey GUI opened at /home chest. Do not search for
+  // another donkey at sky; the requested sequence is click -> /home sky ->
+  // mount minecart -> transfer all chest contents into the player inventory.
+  dupeSetState('USE_OPEN_DONKEY_GUI');
+  win = bot.currentWindow || win;
+  if (!dupeIsDonkeyWindow(win) || bot.currentWindow !== win) {
+    throw new Error('The donkey GUI opened at chest did not remain open after /home sky and minecart mounting');
   }
 
-  dupeSetState('WAIT_GUI_SKY');
-  win = await dupeWaitForSkyGui();
-
-  dupeSetState('DROP');
-  await dupeDropContents(win);
+  dupeSetState('TRANSFER_TO_INVENTORY');
+  await dupeTakeContents(win);
 
   dupeSetState('CLOSE_GUI');
   if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
   await dupeSleepTicks(DUPE.afterDropTicks);
 
-  dupeSetState('DISMOUNT');
-  await dupeDismountMinecart();
-  await dupeSleepTicks(DUPE.beforeHomeTicks);
-
-  dupeSetState('TP_HOME');
-  bot.setControlState('sneak', false);
-  bot.chat(`/home ${DUPE.donkeyHome}`);
-  dupeLog(`Sent /home ${DUPE.donkeyHome}`);
-
-  dupeSetState('WAIT_RETURN');
-  await dupeWaitFor(() => !!dupeFindDonkey(), DUPE.timeoutTicks * 50, 'donkey after returning home');
-  await dupeSleepTicks(DUPE.returnTicks);
-
+  // This is a single transfer run: finish after the donkey inventory is
+  // moved into the bot inventory. Final cleanup closes the GUI and dismounts.
   dupeCyclesDone++;
   dupeLog(`Cycle complete: ${dupeCyclesDone}${DUPE.loops ? `/${DUPE.loops}` : ''}`, 'status');
 }
