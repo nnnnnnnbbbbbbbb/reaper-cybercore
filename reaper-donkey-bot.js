@@ -2,7 +2,7 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const mineflayer = require('mineflayer');
+const mineflayer = require('@wp2508/mineflayer');
 
 const app = express();
 const server = http.createServer(app);
@@ -29,7 +29,7 @@ const config = {
   port: 25565,
   username: 'deadly_boxer',
   auth: 'offline',
-  version: '1.21.11',
+  version: '26.3',
   fakeHost: '8b8t.me',
   physicsEnabled: true,
   checkTimeoutInterval: 60000,
