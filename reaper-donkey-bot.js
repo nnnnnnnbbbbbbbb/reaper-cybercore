@@ -948,6 +948,12 @@ function createBotInstance() {
     if (isShiftingServers) return;
 
     if (!isFullyLoaded) {
+      const supportsModernInput = bot.supportFeature('newPlayerInputPacket');
+      uiLog(
+        `[Protocol] Minecraft=${bot.version || config.version}, protocol=${bot.protocolVersion}, newPlayerInputPacket=${supportsModernInput}`,
+        'sys'
+      );
+
       isFullyLoaded = true;
 
       broadcastLivePlayers();
@@ -1306,19 +1312,9 @@ async function dupeDismountMinecart() {
       // Retry below; the server may not have processed the first request yet.
     }
 
-    // Protocol fallback: the dismount flag is bit 1 (value 0x02).
-    if (bot.vehicle && bot._client?.state === 'play') {
-      try {
-        bot._client.write('steer_vehicle', {
-          sideways: 0,
-          forward: 0,
-          flags: 0x02
-        });
-      } catch (error) {
-        dupeLog(`Dismount packet fallback failed: ${error.message}`, 'err');
-      }
-    }
-
+    // Do not send the legacy steer_vehicle packet here.
+    // Mineflayer's bot.dismount() selects the packet supported by this protocol.
+    
     await sleep(300);
   }
 
