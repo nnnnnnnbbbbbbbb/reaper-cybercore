@@ -1531,6 +1531,51 @@ async function dupeRunCycle() {
     throw new Error('Donkey GUI is not open after minecart interaction.');
   }
 
+  // Keep the donkey GUI open while the mounted minecart begins moving.
+  // Hold forward only until a small position change is detected, then release.
+  dupeSetState('MOVE_CART_WITH_GUI_OPEN');
+  const movementOrigin = bot.entity.position.clone();
+  const movementStartedAt = Date.now();
+  let movementDetected = false;
+
+  dupeLog('Holding forward with donkey GUI open until coordinates begin changing...', 'status');
+  bot.setControlState('forward', true);
+
+  try {
+    while (Date.now() - movementStartedAt < 8000) {
+      dupeCheck();
+
+      if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+        throw new Error('Donkey GUI closed while waiting for minecart movement.');
+      }
+
+      const currentPosition = bot.entity.position;
+      const distanceMoved = currentPosition.distanceTo(movementOrigin);
+
+      if (distanceMoved >= 0.2) {
+        movementDetected = true;
+        dupeLog(
+          'Minecart movement detected; coordinates changed by ' +
+          distanceMoved.toFixed(2) + ' blocks. Releasing forward; donkey GUI remains open.',
+          'status'
+        );
+        break;
+      }
+
+      await sleep(50);
+    }
+  } finally {
+    try { bot.setControlState('forward', false); } catch (_) {}
+  }
+
+  if (!movementDetected) {
+    dupeLog('No coordinate change detected within 8 seconds; continuing scan without forward input.', 'err');
+  }
+
+  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+    throw new Error('Donkey GUI is not open; cannot continue scanning.');
+  }
+
   dupeSetState('SCAN_DONKEY_FOR_SHULKERS');
   dupeLog('Mounted minecart. Scanning donkey slots every 200ms; GUI stays open until !dupe stop.', 'status');
 
