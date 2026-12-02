@@ -1475,10 +1475,45 @@ function dupeVehicleInput(direction) {
   bot.setControlState('back', direction < 0);
 }
 
-// Keep sending forward input until the entity position changes.
+// Capture both the mounted vehicle and player positions. Depending on
+// protocol/server movement updates, one may move while the other stays still.
+function dupeGetMovementSnapshot() {
+  const vehiclePos = bot.vehicle?.position;
+  const playerPos = bot.entity?.position;
+
+  const valid = pos =>
+    pos &&
+    Number.isFinite(pos.x) &&
+    Number.isFinite(pos.y) &&
+    Number.isFinite(pos.z);
+
+  return {
+    vehicle: valid(vehiclePos) ? vehiclePos.clone() : null,
+    player: valid(playerPos) ? playerPos.clone() : null
+  };
+}
+
+function dupeMovementDelta(previous, current) {
+  let largestDelta = 0;
+  let source = null;
+
+  for (const key of ['vehicle', 'player']) {
+    if (!previous[key] || !current[key]) continue;
+
+    const delta = current[key].distanceTo(previous[key]);
+    if (delta > largestDelta) {
+      largestDelta = delta;
+      source = key;
+    }
+  }
+
+  return { delta: largestDelta, source };
+}
+
+// Keep sending forward input until either the minecart or player position changes.
 async function dupeWaitForForwardMovement(timeoutMs = 30000) {
   const started = Date.now();
-  const origin = bot.entity.position.clone();
+  let previous = dupeGetMovementSnapshot();
 
   while (Date.now() - started < timeoutMs) {
     dupeCheck();
@@ -1491,19 +1526,27 @@ async function dupeWaitForForwardMovement(timeoutMs = 30000) {
     }
 
     dupeVehicleInput(1);
+    await sleep(100);
 
-    if (bot.entity.position.distanceTo(origin) >= 0.15) {
+    const current = dupeGetMovementSnapshot();
+    const movement = dupeMovementDelta(previous, current);
+
+    if (movement.delta >= 0.15) {
+      dupeLog(
+        `Movement detected from ${movement.source} position (${movement.delta.toFixed(2)} blocks).`,
+        'status'
+      );
       return true;
     }
 
-    await sleep(100);
+    previous = current;
   }
 
   dupeVehicleInput(0);
   return false;
 }
 
-// Keep moving forward until the cart has been stationary for 2 seconds.
+// Keep moving forward until both tracked positions have been stationary for 2 seconds.
 async function dupeWaitForForwardStop() {
   dupeSetState('FORWARD_UNTIL_STOP');
 
@@ -1517,7 +1560,7 @@ async function dupeWaitForForwardStop() {
   dupeLog('Forward movement detected; monitoring until the cart stops...', 'status');
 
   let lastMovementAt = Date.now();
-  let previous = bot.entity.position.clone();
+  let previous = dupeGetMovementSnapshot();
 
   while (true) {
     dupeCheck();
@@ -1532,9 +1575,11 @@ async function dupeWaitForForwardStop() {
     dupeVehicleInput(1);
     await sleep(150);
 
-    const current = bot.entity.position;
-    if (current.distanceTo(previous) >= 0.12) {
-      previous = current.clone();
+    const current = dupeGetMovementSnapshot();
+    const movement = dupeMovementDelta(previous, current);
+
+    if (movement.delta >= 0.12) {
+      previous = current;
       lastMovementAt = Date.now();
     }
 
