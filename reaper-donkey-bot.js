@@ -1435,172 +1435,101 @@ async function dupeTakeContents(win) {
   dupeLog(`Inventory transfer complete; ${moved} stack(s) moved into the bot inventory.`, 'status');
 }
 
+// Scan the donkey's chest slots without moving or clicking any items.
+function dupeFindShulkerSlots(win) {
+  const { chestStart, chestEnd } = dupeChestBounds(win);
+  const matches = [];
+  for (let slot = chestStart; slot < chestEnd; slot++) {
+    const item = win.slots[slot];
+    if (item && String(item.name || '').toLowerCase().includes('shulker_box')) {
+      matches.push({ slot, name: item.name, count: item.count || 1 });
+    }
+  }
+  return matches;
+}
+
 async function dupeRunCycle() {
   dupeCheck();
 
-  // Always travel to the configured donkey home before searching.
-  // Previously the bot searched around its current position, even if it
-  // had not yet travelled to /home chest.
   dupeSetState('TP_DONKEY_HOME');
-  const homeCommandSentAt = Date.now();
   const homeOrigin = bot.entity.position.clone();
-  bot.chat(`/home ${DUPE.donkeyHome}`);
-  dupeLog(`Sent /home ${DUPE.donkeyHome}; waiting for the teleport to register...`);
-
-  // Give the server time to accept and complete /home before checking
-  // nearby entities. Some servers acknowledge the command before the
-  // player position and entity list have finished updating.
+  bot.chat('/home ' + DUPE.donkeyHome);
+  dupeLog('Sent /home ' + DUPE.donkeyHome + '; waiting for arrival...');
   await sleep(3000);
   dupeCheck();
 
-  const homeDistance = bot.entity.position.distanceTo(homeOrigin);
-  dupeLog(
-    homeDistance > 8
-      ? `Home teleport movement detected (${homeDistance.toFixed(1)} blocks).`
-      : `No clear position change yet; allowing extra time for /home ${DUPE.donkeyHome}...`
-  );
+  const moved = bot.entity.position.distanceTo(homeOrigin);
+  dupeLog(moved > 8
+    ? 'Donkey-home teleport detected (' + moved.toFixed(1) + ' blocks).'
+    : 'No large position change detected; checking nearby entities anyway.');
 
   dupeSetState('FIND_DONKEY');
   let donkey = dupeFindDonkey();
   if (!donkey) {
-    try {
-      await dupeWaitFor(
-        () => !!dupeFindDonkey(),
-        Math.max(DUPE.timeoutTicks * 50, 30000),
-        `donkey near /home ${DUPE.donkeyHome}`
-      );
-    } catch (error) {
-      const nearby = Object.values(bot.entities || {})
-        .filter(entity => entity?.position)
-        .map(entity => ({
-          name: entity.name || entity.displayName || 'unknown',
-          distance: bot.entity.position.distanceTo(entity.position)
-        }))
-        .filter(entity => entity.distance <= 24)
-        .sort((a, b) => a.distance - b.distance)
-        .slice(0, 12)
-        .map(entity => `${entity.name} (${entity.distance.toFixed(1)} blocks)`);
-
-      dupeLog(
-        nearby.length
-          ? `Nearby entities: ${nearby.join(', ')}`
-          : 'No entities are currently loaded within 24 blocks.',
-        'err'
-      );
-      throw error;
-    }
+    await dupeWaitFor(
+      () => !!dupeFindDonkey(),
+      Math.max(DUPE.timeoutTicks * 50, 30000),
+      'donkey near /home ' + DUPE.donkeyHome
+    );
     donkey = dupeFindDonkey();
   }
+  if (!donkey) throw new Error('No donkey or mule found near the donkey home.');
 
-  if (!donkey) throw new Error('Donkey entity was not detected near the donkey home');
-  dupeLog(
-    `Found ${donkey.name || donkey.displayName || 'donkey'} at ${donkey.position.x.toFixed(1)}, ${donkey.position.y.toFixed(1)}, ${donkey.position.z.toFixed(1)}.`,
-    'status'
-  );
+  dupeLog('Found donkey at ' +
+    donkey.position.x.toFixed(1) + ', ' +
+    donkey.position.y.toFixed(1) + ', ' +
+    donkey.position.z.toFixed(1) + '.', 'status');
 
-
-  // First test: try opening the donkey GUI normally at /home chest.
-  // If it opens, use it directly and skip /home sky + minecart.
-  // If it does not open, continue with the existing sky/minecart fallback.
-  let win = null;
-  let normalGuiOpened = false;
-
-  dupeSetState('TEST_NORMAL_DONKEY_GUI');
-  try {
-    win = await dupeOpenDonkey(donkey);
-    normalGuiOpened = true;
-    dupeLog('Normal donkey GUI opened at chest home; skipping /home sky and minecart sequence.', 'status');
-  } catch (error) {
-    dupeLog('Normal donkey GUI test failed: ' + error.message + '. Switching to sky/minecart fallback.', 'err');
-    try {
-      if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
-    } catch (_) {}
-    try { bot.setControlState('sneak', false); } catch (_) {}
+  dupeSetState('OPEN_DONKEY_GUI');
+  const win = await dupeOpenDonkey(donkey);
+  if (!dupeIsDonkeyWindow(win) || bot.currentWindow !== win) {
+    throw new Error('Donkey GUI is not the active window.');
   }
 
-  if (!normalGuiOpened) {
-    // Original fallback: interact once, immediately teleport to sky,
-    // mount the minecart, then wait for the donkey GUI.
-    dupeSetState('INTERACT_DONKEY_AT_CHEST');
-    bot.setControlState('sneak', true);
-    const firstChestGuiResult = dupeWaitForDonkeyWindow(180000).then(
-      win => ({ win }),
-      error => ({ error })
-    );
-    const origin = bot.entity.position.clone();
-    await dupeInteractEntity(donkey);
-    dupeLog('Single sneaking donkey interaction sent; immediately issuing sky home.', 'status');
+  // Release sneak, then immediately attempt the minecart interaction.
+  try { bot.setControlState('sneak', false); } catch (_) {}
+  dupeSetState('MOUNT_MINECART_WITH_GUI_OPEN');
+  dupeLog('Donkey GUI opened. Attempting minecart mount without closing the GUI...', 'status');
+  await dupeMountMinecart();
 
-    dupeSetState('TP_SKY');
-    bot.chat('/home ' + DUPE.skyHome);
-    dupeLog('Sent /home ' + DUPE.skyHome + ' immediately after donkey interaction');
-
-    dupeSetState('WAIT_ARRIVE');
-    await dupeWaitForTeleport(origin, 'sky');
-
-    bot.setControlState('sneak', false);
-    dupeSetState('MOUNT_MINECART');
-    await dupeMountMinecart();
-
-    dupeSetState('WAIT_FIRST_DONKEY_GUI');
-    const firstChestGuiOutcome = await firstChestGuiResult;
-    if (!dupeIsDonkeyWindow(firstChestGuiOutcome.win)) {
-      throw new Error('First donkey GUI did not open: ' + (firstChestGuiOutcome.error?.message || 'unknown window'));
-    }
-    dupeLog('First donkey GUI detected after minecart mount (' + firstChestGuiOutcome.win.slots.length + ' slots).', 'status');
-
-    dupeSetState('FIND_DONKEY_SKY');
-    let skyDonkey = dupeNearestEntity(
-      ['donkey', 'mule'],
-      DUPE.minecartRadius
-    );
-
-    if (!skyDonkey) {
-      dupeLog('Waiting for the donkey entity to load near the sky minecart...');
-      await dupeWaitFor(
-        () => !!dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius),
-        Math.max(DUPE.timeoutTicks * 50, 30000),
-        'donkey near the sky minecart'
-      );
-      skyDonkey = dupeNearestEntity(['donkey', 'mule'], DUPE.minecartRadius);
-    }
-
-    if (!skyDonkey) {
-      throw new Error('Donkey was not found near the sky minecart');
-    }
-
-    // ESC closes the first GUI. Prefer the next donkey GUI opened by the server;
-    // if none arrives, open the donkey GUI at sky normally.
-    dupeSetState('CLOSE_FIRST_GUI_AND_WAIT_FOR_SECOND');
-    win = await dupeCloseAndWaitForNextDonkeyWindow(180000);
-
-    if (!dupeIsDonkeyWindow(win)) {
-      dupeSetState('OPEN_SKY_DONKEY_GUI');
-      win = await dupeOpenDonkey(skyDonkey);
-    }
-
-    if (!dupeIsDonkeyWindow(win) || !dupeIsDonkeyWindow(bot.currentWindow)) {
-      throw new Error('No usable second donkey GUI is open at sky');
-    }
-    win = bot.currentWindow;
+  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+    throw new Error('The server closed the donkey GUI during the minecart interaction; cannot scan its slots.');
   }
 
-  if (!dupeIsDonkeyWindow(win) || !dupeIsDonkeyWindow(bot.currentWindow)) {
-    throw new Error('No usable donkey GUI is open for inventory transfer');
+  dupeSetState('SCAN_DONKEY_FOR_SHULKERS');
+  dupeLog('Scanning donkey chest slots continuously. No items will be moved; GUI will remain open until !dupe stop.', 'status');
+
+  let lastSignature = '';
+  let lastEmptyNotice = 0;
+  while (true) {
+    dupeCheck();
+
+    const activeWindow = bot.currentWindow;
+    if (!dupeIsDonkeyWindow(activeWindow)) {
+      throw new Error('Donkey GUI closed unexpectedly; stopping the scanner rather than opening or closing another window.');
+    }
+
+    const found = dupeFindShulkerSlots(activeWindow);
+    const signature = found
+      .map(item => item.slot + ':' + item.name + ':' + item.count)
+      .join('|');
+
+    if (signature && signature !== lastSignature) {
+      for (const item of found) {
+        dupeLog('SHULKER FOUND: slot ' + item.slot +
+          ' (' + item.name + ' x' + item.count + '). Keeping donkey GUI open.', 'status');
+      }
+      lastSignature = signature;
+    } else if (!signature && lastSignature) {
+      dupeLog('No shulker currently detected in the donkey chest slots.', 'sys');
+      lastSignature = '';
+    } else if (!signature && Date.now() - lastEmptyNotice >= 5000) {
+      dupeLog('No shulker found yet; continuing slot scan...', 'sys');
+      lastEmptyNotice = Date.now();
+    }
+
+    await sleep(200);
   }
-  win = bot.currentWindow;
-
-  dupeSetState('TRANSFER_TO_INVENTORY');
-  await dupeTakeContents(win);
-
-  dupeSetState('CLOSE_GUI');
-  if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
-  await dupeSleepTicks(DUPE.afterDropTicks);
-
-  // This is a single transfer run: finish after the donkey inventory is
-  // moved into the bot inventory. Final cleanup closes the GUI and dismounts.
-  dupeCyclesDone++;
-  dupeLog(`Cycle complete: ${dupeCyclesDone}${DUPE.loops ? `/${DUPE.loops}` : ''}`, 'status');
 }
 
 async function startDupe() {
