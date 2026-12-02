@@ -1466,185 +1466,238 @@ function dupeFindShulkerSlots(win) {
   return matches;
 }
 
-async function dupeRunCycle() {
-  dupeCheck();
-
-  // No /home command: use the donkey and minecart already near the bot.
-  dupeSetState('FIND_DONKEY');
-  let donkey = dupeFindDonkey();
-
-  if (!donkey) {
-    dupeLog('Looking for a nearby donkey/mule (no home teleport will be used)...');
-    await dupeWaitFor(
-      () => !!dupeFindDonkey(),
-      Math.max(DUPE.timeoutTicks * 50, 30000),
-      'a nearby donkey or mule'
-    );
-    donkey = dupeFindDonkey();
+// Send forward vehicle input. A zero value releases the forward control.
+function dupeVehicleInput(direction) {
+  if (!bot?._client || bot._client.state !== 'play') {
+    throw new Error('Minecraft connection is not ready.');
   }
 
-  if (!donkey) throw new Error('No nearby donkey or mule found.');
-  dupeLog('Nearby donkey found; opening its inventory...', 'status');
+  // Reuse the steer_vehicle packet shape already used by this bot's
+  // dismount fallback. Forward is a float; flags=0 means no jump/dismount.
+  bot._client.write('steer_vehicle', {
+    sideways: 0,
+    forward: direction,
+    flags: 0
+  });
+}
 
-  // Sneak + right-click opens the donkey inventory rather than mounting it.
-  dupeSetState('RIGHT_CLICK_DONKEY');
-  const win = await dupeOpenDonkey(donkey);
+// Keep sending forward input until the entity position changes.
+async function dupeWaitForForwardMovement(timeoutMs = 30000) {
+  const started = Date.now();
+  const origin = bot.entity.position.clone();
 
-  if (!dupeIsDonkeyWindow(win) || bot.currentWindow !== win) {
-    throw new Error('Donkey GUI did not remain open.');
-  }
-
-  // Release sneak and immediately try the nearby minecart.
-  bot.setControlState('sneak', false);
-  dupeSetState('FAST_MINECART_INTERACTION');
-  dupeLog('Donkey GUI open; searching for and interacting with the nearby minecart...', 'status');
-
-  const mountStarted = Date.now();
-  let mounted = false;
-  while (Date.now() - mountStarted < 10000) {
+  while (Date.now() - started < timeoutMs) {
     dupeCheck();
 
-    if (dupeIsMinecartVehicle()) {
-      mounted = true;
-      break;
-    }
-
-    const cart = dupeFindMinecart();
-    if (cart) {
-      await dupeInteractEntity(cart);
-      await sleep(100);
-    } else {
-      await sleep(100);
-    }
-
-    // Do not continue if the server closed the donkey inventory.
     if (!dupeIsDonkeyWindow(bot.currentWindow)) {
-      throw new Error('Donkey GUI closed while trying to mount the minecart.');
+      throw new Error('Donkey GUI closed while waiting for forward movement.');
     }
-  }
-
-  if (!mounted && !dupeIsMinecartVehicle()) {
-    throw new Error('Could not mount a nearby minecart within 10 seconds.');
-  }
-
-  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
-    throw new Error('Donkey GUI is not open after minecart interaction.');
-  }
-
-  // Keep the donkey GUI open while the mounted minecart begins moving.
-  // Hold forward only until a small position change is detected, then release.
-  dupeSetState('MOVE_CART_WITH_GUI_OPEN');
-  const movementOrigin = bot.entity.position.clone();
-  const movementStartedAt = Date.now();
-  let movementDetected = false;
-
-  dupeLog('Sending minecart forward input with donkey GUI open until coordinates begin changing...', 'status');
-
-  // Minecart steering reads the serverbound player_input packet.
-  // Mineflayer's setControlState('forward') alone is not sufficient while mounted.
-  const sendMinecartInput = (flags) => {
-    if (!bot?._client || bot._client.state !== 'play') {
-      throw new Error('Minecraft connection is not ready to send player input.');
+    if (!dupeIsMinecartVehicle()) {
+      throw new Error('Bot is no longer mounted in the minecart.');
     }
-    bot._client.write('player_input', { flags });
-  };
 
-  bot.setControlState('forward', true);
-  try {
-    sendMinecartInput(0x01); // Forward pressed.
-    dupeLog('Forward player_input packet sent (flags=0x01).', 'status');
+    dupeVehicleInput(1);
 
-    while (Date.now() - movementStartedAt < 8000) {
-      dupeCheck();
-
-      if (!dupeIsDonkeyWindow(bot.currentWindow)) {
-        throw new Error('Donkey GUI closed while waiting for minecart movement.');
-      }
-
-      const currentPosition = bot.entity.position;
-      const distanceMoved = currentPosition.distanceTo(movementOrigin);
-
-      if (distanceMoved >= 0.2) {
-        movementDetected = true;
-        dupeLog(
-          'Minecart movement detected; coordinates changed by ' +
-          distanceMoved.toFixed(2) + ' blocks. Releasing forward; donkey GUI remains open.',
-          'status'
-        );
-        break;
-      }
-
-      await sleep(50);
+    if (bot.entity.position.distanceTo(origin) >= 0.15) {
+      return true;
     }
-  } finally {
-    try {
-      sendMinecartInput(0x00); // Forward released.
-      dupeLog('Forward player_input released (flags=0x00).', 'sys');
-    } catch (error) {
-      dupeLog('Could not send forward-release packet: ' + error.message, 'err');
-    }
-    try { bot.setControlState('forward', false); } catch (_) {}
+
+    await sleep(100);
   }
 
-  if (!movementDetected) {
-    dupeLog('No coordinate change detected within 8 seconds; continuing scan without forward input.', 'err');
+  dupeVehicleInput(0);
+  return false;
+}
+
+// Keep moving forward until the cart has been stationary for 2 seconds.
+async function dupeWaitForForwardStop() {
+  dupeSetState('FORWARD_UNTIL_STOP');
+
+  dupeLog('Sending forward input until minecart movement begins...', 'status');
+  const started = await dupeWaitForForwardMovement(30000);
+
+  if (!started) {
+    throw new Error('Minecart did not start moving forward within 30 seconds.');
   }
 
-  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
-    throw new Error('Donkey GUI is not open; cannot continue scanning.');
-  }
+  dupeLog('Forward movement detected; monitoring until the cart stops...', 'status');
 
-  dupeSetState('SCAN_DONKEY_FOR_SHULKERS');
-  dupeLog('Mounted minecart. Scanning donkey slots every 200ms; GUI stays open until !dupe stop.', 'status');
-
-  let previousSignature = '';
-  let lastReportAt = 0;
+  let lastMovementAt = Date.now();
+  let previous = bot.entity.position.clone();
 
   while (true) {
     dupeCheck();
 
-    const activeWindow = bot.currentWindow;
-    if (!dupeIsDonkeyWindow(activeWindow)) {
-      throw new Error('Donkey GUI closed unexpectedly; stopping scanner.');
+    if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+      throw new Error('Donkey GUI closed while monitoring minecart movement.');
+    }
+    if (!dupeIsMinecartVehicle()) {
+      throw new Error('Bot is no longer mounted in the minecart.');
     }
 
-    const found = dupeFindShulkerSlots(activeWindow);
-    const signature = found
-      .map(item => item.slot + ':' + item.name + ':' + item.count)
-      .join('|');
+    dupeVehicleInput(1);
+    await sleep(150);
 
-    // Keep scanning every 200ms, but publish a complete status report
-    // to the dashboard terminal once every 10 seconds.
-    if (Date.now() - lastReportAt >= 10000) {
-      dupeLog('========== SHULKER STATUS (10-second report) ==========', 'status');
+    const current = bot.entity.position;
+    if (current.distanceTo(previous) >= 0.12) {
+      previous = current.clone();
+      lastMovementAt = Date.now();
+    }
 
-      if (found.length === 0) {
-        dupeLog('No shulker boxes currently detected in donkey inventory.', 'sys');
+    if (Date.now() - lastMovementAt >= 2000) {
+      dupeVehicleInput(0);
+      dupeLog('Minecart stop detected. Releasing forward input.', 'status');
+      return;
+    }
+  }
+}
+
+// Transfer every shulker-box stack from the donkey chest to the bot inventory.
+async function dupeTakeAllShulkers() {
+  let transferredStacks = 0;
+
+  for (let pass = 0; pass < 5; pass++) {
+    dupeCheck();
+
+    const win = bot.currentWindow;
+    if (!dupeIsDonkeyWindow(win)) {
+      throw new Error('Donkey GUI closed during shulker collection.');
+    }
+
+    const found = dupeFindShulkerSlots(win);
+    if (found.length === 0) break;
+
+    let movedThisPass = 0;
+
+    for (const item of found) {
+      dupeCheck();
+
+      const activeWindow = bot.currentWindow;
+      if (!dupeIsDonkeyWindow(activeWindow)) {
+        throw new Error('Donkey GUI closed during shulker collection.');
+      }
+
+      const currentItem = activeWindow.slots[item.slot];
+      if (
+        !currentItem ||
+        !String(currentItem.name || '').toLowerCase().includes('shulker_box')
+      ) {
+        continue;
+      }
+
+      // QUICK_MOVE transfers the stack to the player's inventory.
+      await bot.clickWindow(item.slot, 0, 1);
+      transferredStacks++;
+      movedThisPass++;
+      await sleep(250);
+    }
+
+    await sleep(400);
+    if (movedThisPass === 0) break;
+  }
+
+  const remaining = dupeFindShulkerSlots(bot.currentWindow);
+  if (remaining.length > 0) {
+    throw new Error(
+      'Some shulkers remain in the donkey inventory. The bot inventory may be full.'
+    );
+  }
+
+  dupeLog(
+    'Shulker collection complete: ' + transferredStacks + ' stack(s) transferred.',
+    'status'
+  );
+}
+
+async function dupeRunCycle() {
+  dupeCheck();
+
+  // Find the nearby donkey and open its inventory if it is not already open.
+  let win = bot.currentWindow;
+
+  if (!dupeIsDonkeyWindow(win)) {
+    dupeSetState('FIND_DONKEY');
+    let donkey = dupeFindDonkey();
+
+    if (!donkey) {
+      dupeLog('Looking for a nearby donkey/mule; no home teleport will be used.');
+      await dupeWaitFor(
+        () => !!dupeFindDonkey(),
+        Math.max(DUPE.timeoutTicks * 50, 30000),
+        'a nearby donkey or mule'
+      );
+      donkey = dupeFindDonkey();
+    }
+
+    if (!donkey) throw new Error('No nearby donkey or mule found.');
+
+    dupeSetState('RIGHT_CLICK_DONKEY');
+    win = await dupeOpenDonkey(donkey);
+
+    if (!dupeIsDonkeyWindow(win) || bot.currentWindow !== win) {
+      throw new Error('Donkey GUI did not remain open.');
+    }
+  }
+
+  // Mount the nearby minecart if not already mounted.
+  bot.setControlState('sneak', false);
+
+  if (!dupeIsMinecartVehicle()) {
+    dupeSetState('FAST_MINECART_INTERACTION');
+    dupeLog('Donkey GUI open; looking for a nearby minecart...', 'status');
+
+    const mountStarted = Date.now();
+    while (Date.now() - mountStarted < 10000) {
+      dupeCheck();
+
+      if (dupeIsMinecartVehicle()) break;
+
+      const cart = dupeFindMinecart();
+      if (cart) {
+        await dupeInteractEntity(cart);
+        await sleep(150);
       } else {
-        for (const item of found) {
-          const itemKey = item.slot + ':' + item.name + ':' + item.count;
-          const isNew = !previousSignature.split('|').includes(itemKey);
-          dupeLog(
-            (isNew ? 'NEW' : 'UNCHANGED') +
-            ' | Slot ' + item.slot +
-            ' | ' + item.name +
-            ' | Count: ' + item.count,
-            isNew ? 'status' : 'sys'
-          );
-        }
+        await sleep(150);
       }
 
-      if (previousSignature && !signature) {
-        dupeLog('Previously detected shulkers are no longer visible.', 'sys');
+      if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+        throw new Error('Donkey GUI closed while trying to mount the minecart.');
       }
+    }
+  }
 
-      dupeLog('======================================================', 'status');
-      previousSignature = signature;
-      lastReportAt = Date.now();
+  if (!dupeIsMinecartVehicle()) {
+    throw new Error('Could not confirm that the bot mounted a minecart.');
+  }
+  if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+    throw new Error('Donkey GUI is not open after minecart interaction.');
+  }
+
+  dupeLog(
+    'Minecart mounted and donkey GUI open. Starting forward-only collection loop.',
+    'status'
+  );
+
+  // Repeat: forward until stopped -> collect shulkers -> forward again.
+  // dupeCheck() observes !dupe stop and exits the loop cleanly.
+  while (true) {
+    dupeCheck();
+
+    await dupeWaitForForwardStop();
+
+    dupeSetState('COLLECT_SHULKERS');
+    await dupeTakeAllShulkers();
+
+    dupeSetState('FORWARD_AGAIN');
+    dupeLog('Resuming forward movement; no backward input will be sent.', 'status');
+
+    const restarted = await dupeWaitForForwardMovement(30000);
+    if (!restarted) {
+      throw new Error('Minecart did not resume forward movement within 30 seconds.');
     }
 
-    // Intentionally no inventory clicks, item transfers, or GUI close.
-    await sleep(200);
+    dupeLog('Forward movement resumed. Waiting for the next stop.', 'status');
+    // The next loop iteration continues sending forward until another stop.
   }
 }
 
