@@ -1538,10 +1538,22 @@ async function dupeRunCycle() {
   const movementStartedAt = Date.now();
   let movementDetected = false;
 
-  dupeLog('Holding forward with donkey GUI open until coordinates begin changing...', 'status');
-  bot.setControlState('forward', true);
+  dupeLog('Sending minecart forward input with donkey GUI open until coordinates begin changing...', 'status');
 
+  // Minecart steering reads the serverbound player_input packet.
+  // Mineflayer's setControlState('forward') alone is not sufficient while mounted.
+  const sendMinecartInput = (flags) => {
+    if (!bot?._client || bot._client.state !== 'play') {
+      throw new Error('Minecraft connection is not ready to send player input.');
+    }
+    bot._client.write('player_input', { flags });
+  };
+
+  bot.setControlState('forward', true);
   try {
+    sendMinecartInput(0x01); // Forward pressed.
+    dupeLog('Forward player_input packet sent (flags=0x01).', 'status');
+
     while (Date.now() - movementStartedAt < 8000) {
       dupeCheck();
 
@@ -1565,6 +1577,12 @@ async function dupeRunCycle() {
       await sleep(50);
     }
   } finally {
+    try {
+      sendMinecartInput(0x00); // Forward released.
+      dupeLog('Forward player_input released (flags=0x00).', 'sys');
+    } catch (error) {
+      dupeLog('Could not send forward-release packet: ' + error.message, 'err');
+    }
     try { bot.setControlState('forward', false); } catch (_) {}
   }
 
