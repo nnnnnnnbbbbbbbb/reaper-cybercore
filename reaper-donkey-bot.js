@@ -1510,10 +1510,11 @@ function dupeMovementDelta(previous, current) {
   return { delta: largestDelta, source };
 }
 
-// Keep sending forward input until either the minecart or player position changes.
+// Keep sending forward input until the minecart/player has travelled 2 blocks
+// from the position captured at the start of this movement phase.
 async function dupeWaitForForwardMovement(timeoutMs = 30000) {
   const started = Date.now();
-  let previous = dupeGetMovementSnapshot();
+  const origin = dupeGetMovementSnapshot();
 
   while (Date.now() - started < timeoutMs) {
     dupeCheck();
@@ -1525,21 +1526,20 @@ async function dupeWaitForForwardMovement(timeoutMs = 30000) {
       throw new Error('Bot is no longer mounted in the minecart.');
     }
 
+    // Keep the forward input active while waiting for the full 2-block travel.
     dupeVehicleInput(1);
-    await sleep(100);
+    await sleep(50);
 
     const current = dupeGetMovementSnapshot();
-    const movement = dupeMovementDelta(previous, current);
+    const movement = dupeMovementDelta(origin, current);
 
-    if (movement.delta >= 0.15) {
+    if (movement.delta >= 2) {
       dupeLog(
-        `Movement detected from ${movement.source} position (${movement.delta.toFixed(2)} blocks).`,
+        `Minecart travelled ${movement.delta.toFixed(2)} blocks from ${movement.source} position; releasing the 2-block movement phase.`,
         'status'
       );
       return true;
     }
-
-    previous = current;
   }
 
   dupeVehicleInput(0);
