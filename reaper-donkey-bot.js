@@ -1534,8 +1534,8 @@ async function dupeRunCycle() {
   dupeSetState('SCAN_DONKEY_FOR_SHULKERS');
   dupeLog('Mounted minecart. Scanning donkey slots every 200ms; GUI stays open until !dupe stop.', 'status');
 
-  let lastSignature = '';
-  let lastEmptyNotice = 0;
+  let previousSignature = '';
+  let lastReportAt = 0;
 
   while (true) {
     dupeCheck();
@@ -1550,20 +1550,34 @@ async function dupeRunCycle() {
       .map(item => item.slot + ':' + item.name + ':' + item.count)
       .join('|');
 
-    if (signature && signature !== lastSignature) {
-      for (const item of found) {
-        dupeLog('SHULKER FOUND: slot ' + item.slot + ' | ' +
-          item.name + ' x' + item.count + '. GUI remains open.', 'status');
-      }
-      lastSignature = signature;
-    } else if (!signature && lastSignature) {
-      dupeLog('No shulker currently detected in donkey inventory.');
-      lastSignature = '';
-    }
+    // Keep scanning every 200ms, but publish a complete status report
+    // to the dashboard terminal once every 10 seconds.
+    if (Date.now() - lastReportAt >= 10000) {
+      dupeLog('========== SHULKER STATUS (10-second report) ==========', 'status');
 
-    if (!signature && Date.now() - lastEmptyNotice >= 5000) {
-      dupeLog('No shulker found yet; continuing scan...');
-      lastEmptyNotice = Date.now();
+      if (found.length === 0) {
+        dupeLog('No shulker boxes currently detected in donkey inventory.', 'sys');
+      } else {
+        for (const item of found) {
+          const itemKey = item.slot + ':' + item.name + ':' + item.count;
+          const isNew = !previousSignature.split('|').includes(itemKey);
+          dupeLog(
+            (isNew ? 'NEW' : 'UNCHANGED') +
+            ' | Slot ' + item.slot +
+            ' | ' + item.name +
+            ' | Count: ' + item.count,
+            isNew ? 'status' : 'sys'
+          );
+        }
+      }
+
+      if (previousSignature && !signature) {
+        dupeLog('Previously detected shulkers are no longer visible.', 'sys');
+      }
+
+      dupeLog('======================================================', 'status');
+      previousSignature = signature;
+      lastReportAt = Date.now();
     }
 
     // Intentionally no inventory clicks, item transfers, or GUI close.
