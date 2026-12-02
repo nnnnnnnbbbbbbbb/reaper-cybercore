@@ -1472,13 +1472,11 @@ function dupeVehicleInput(direction) {
     throw new Error('Minecraft connection is not ready.');
   }
 
-  // Reuse the steer_vehicle packet shape already used by this bot's
-  // dismount fallback. Forward is a float; flags=0 means no jump/dismount.
-  bot._client.write('steer_vehicle', {
-    sideways: 0,
-    forward: direction,
-    flags: 0
-  });
+  // Use Mineflayer's public control API. On modern protocol versions,
+  // its physics plugin serializes the correct player_input { inputs: ... }
+  // packet automatically, including while the bot is mounted.
+  bot.setControlState('forward', direction > 0);
+  bot.setControlState('back', direction < 0);
 }
 
 // Keep sending forward input until the entity position changes.
