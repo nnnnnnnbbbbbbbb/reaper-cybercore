@@ -1724,6 +1724,26 @@ async function dupeRunCycle() {
 
     await dupeWaitForForwardStop();
 
+    // Closing the first donkey GUI should cause the server/addon to open
+    // the second donkey GUI. Collect only after that second window arrives.
+    dupeSetState('WAIT_SECOND_GUI');
+    const firstWindow = bot.currentWindow;
+    if (!dupeIsDonkeyWindow(firstWindow)) {
+      throw new Error('First donkey GUI is not open after the minecart stops.');
+    }
+
+    const secondWindow = await dupeCloseAndWaitForNextDonkeyWindow(10000);
+    if (!secondWindow || bot.currentWindow !== secondWindow) {
+      throw new Error('Second donkey GUI did not open after closing the first GUI.');
+    }
+
+    await sleep(250);
+    dupeCheck();
+    if (!dupeIsDonkeyWindow(bot.currentWindow)) {
+      throw new Error('Second GUI closed before shulker collection.');
+    }
+
+    dupeLog('Second donkey GUI is ready; starting shulker collection.', 'status');
     dupeSetState('COLLECT_SHULKERS');
     await dupeTakeAllShulkers();
 
