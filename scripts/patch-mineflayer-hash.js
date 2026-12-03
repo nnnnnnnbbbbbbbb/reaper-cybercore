@@ -21,57 +21,55 @@ function patchMineflayerHash() {
   let source = fs.readFileSync(target, 'utf8');
   let changed = false;
 
-  // Older package builds may not include container component hashing.
+  // Add the vanilla container component hash only when this package lacks it.
   if (!/case ['"]container['"]\s*:/.test(source)) {
     const anchor = /\n\s*default:\s*\n\s*throw new Error\(['"]Persistent component Codec is not implemented['"]\)/;
     if (!anchor.test(source)) {
-      throw new Error('[PATCH] Expected container insertion point was not found. No changes made.');
+      throw new Error('[PATCH] Container insertion point not found; no changes made.');
     }
 
-    const containerCase = `
-      case 'container': {
-        if (data.contents.length > 256) throw new Error('Container exceeds 256 slots');
-        const slots = [];
-        data.contents.forEach((item, slot) => {
-          if (item != null) {
-            slots.push(recordHash([
-              ['slot', numberHash('int', slot)],
-              ['item', templateHash(item)]
-            ]));
-          }
-        });
-        return sequenceHash(4, 5, slots);
-      }`;
+    const containerCase = [
+      "      case 'container': {",
+      "        if (data.contents.length > 256) throw new Error('Container exceeds 256 slots');",
+      '        const slots = [];',
+      '        data.contents.forEach((item, slot) => {',
+      '          if (item != null) {',
+      '            slots.push(recordHash([["slot", numberHash("int", slot)], ["item", templateHash(item)]]));',
+      '          }',
+      '        });',
+      '        return sequenceHash(4, 5, slots);',
+      '      }'
+    ].join('\\n');
 
     source = source.replace(
       anchor,
-      containerCase + "\n      default:\n        throw new Error('Persistent component Codec is not implemented')"
+      '\\n' + containerCase + "\\n      default:\\n        throw new Error('Persistent component Codec is not implemented')"
     );
     changed = true;
   }
 
-  // Preserve the outer container error while adding the exact nested item and
-  // component that failed. This does not omit or alter any component hash.
-  const oldHashCall = "patch.set(identifier(name), componentHash(name, component.data))";
-  const contextualHashCall = `try {
-          patch.set(identifier(name), componentHash(name, component.data));
-        } catch (error) {
-          throw new Error('Item template ' + itemName + ' component ' + name + ': ' + error.message + '; data=' + JSON.stringify(component.data)?.slice(0, 1200));
-        }`;
-
-  if (!source.includes("Item template ' + itemName + ' component ' + name + ':')) {
+  // Add diagnostics without changing or skipping any component hash.
+  if (!source.includes('REAPER_NESTED_HASH_DIAGNOSTICS')) {
+    const oldHashCall = 'patch.set(identifier(name), componentHash(name, component.data))';
     if (!source.includes(oldHashCall)) {
-      throw new Error('[PATCH] Expected component hash call was not found. No changes made.');
+      throw new Error('[PATCH] Component hash insertion point not found; no changes made.');
     }
-    source = source.replace(oldHashCall, contextualHashCall);
+
+    const contextualHashCall = [
+      'patch.set(identifier(name), componentHash(name, component.data));',
+      '        } catch (error) { // REAPER_NESTED_HASH_DIAGNOSTICS',
+      "          throw new Error('Item template ' + itemName + ' component ' + name + ': ' + error.message + '; data=' + JSON.stringify(component.data)?.slice(0, 1200));",
+      '        }'
+    ].join('\\n        ');
+    source = source.replace(oldHashCall, 'try {\\n        ' + contextualHashCall);
     changed = true;
   }
 
   if (changed) {
     fs.writeFileSync(target, source);
-    console.log('[PATCH] Applied container hashing and nested-component diagnostics.');
+    console.log('[PATCH] Applied container compatibility and nested-component diagnostics.');
   } else {
-    console.log('[PATCH] Container hashing and nested-component diagnostics are already present.');
+    console.log('[PATCH] Container compatibility and diagnostics are already present.');
   }
 
   return changed;
