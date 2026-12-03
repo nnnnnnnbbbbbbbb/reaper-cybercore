@@ -49,7 +49,7 @@ function patchMineflayerHash() {
 
   source = source.replace(
     anchor,
-    containerCase + "\\n      default:\\n        throw new Error('Persistent component Codec is not implemented')"
+    containerCase + "\n      default:\n        throw new Error('Persistent component Codec is not implemented')"
   );
 
   fs.writeFileSync(target, source);
