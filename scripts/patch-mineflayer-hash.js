@@ -127,7 +127,7 @@ function patchMineflayerHash() {
     "          throw new Error('Missing ' + label + ' registry entry ' + id);"
   ].join('\\n');
   if (source.includes(oldMobEffectLookup) && !source.includes('REAPER_MOB_EFFECT_26_3')) {
-    source = source.replace(oldMobEffectLookup, replacementMobEffectLookup);
+    source = source.replaceAll(oldMobEffectLookup, replacementMobEffectLookup);
     source = source.replace('const hashCases = [', 'const hashCases = [\\n      "      // REAPER_MOB_EFFECT_26_3",');
     changed = true;
   }
