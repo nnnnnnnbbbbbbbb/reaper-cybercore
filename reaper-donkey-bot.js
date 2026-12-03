@@ -1189,6 +1189,58 @@ function dupeCheck() {
   }
 }
 
+// Request /quota and wait for the server's 5-hour quota line.
+// Fail closed if the server does not return a readable percentage.
+async function dupeCheckFiveHourQuota(timeoutMs = 10000) {
+  dupeCheck();
+  dupeSetState('CHECK_5H_QUOTA');
+  dupeLog('Checking 5-hour quota with /quota...', 'sys');
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      bot.removeListener('messagestr', onMessage);
+    };
+
+    const finish = (error, percentage) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve(percentage);
+    };
+
+    const onMessage = (message) => {
+      const line = String(message || '');
+      const match = line.match(/\\b5h\\s*:\\s*[\\s\\S]*?(\\d+(?:\\.\\d+)?)\\s*%/i);
+      if (!match) return;
+
+      const percentage = Number(match[1]);
+      if (!Number.isFinite(percentage) || percentage < 0 || percentage > 100) {
+        finish(new Error('Server returned an invalid 5-hour quota percentage.'));
+        return;
+      }
+
+      dupeLog('5-hour Dupe Quota: ' + percentage + '%', 'status');
+      finish(null, percentage);
+    };
+
+    const timer = setTimeout(() => {
+      finish(new Error('Timed out waiting for the 5-hour quota in /quota response; stopping safely.'));
+    }, timeoutMs);
+
+    bot.on('messagestr', onMessage);
+
+    try {
+      bot.chat('/quota');
+    } catch (error) {
+      finish(new Error('Could not send /quota: ' + String(error?.message || error)));
+    }
+  });
+}
+
 function dupeNearestEntity(names, radius) {
   if (!bot?.entity || !bot.entities) return null;
   const accepted = new Set(names.map(v => String(v).toLowerCase()));
@@ -2025,6 +2077,12 @@ async function dupeRunCycle() {
   while (true) {
     dupeCheck();
 
+    const fiveHourQuota = await dupeCheckFiveHourQuota();
+    if (fiveHourQuota >= 100) {
+      dupeLog('5-hour quota reached (100%). Automation stopped before the next loop.', 'status');
+      throw new Error('Five-hour quota reached');
+    }
+
     await dupeWaitForStop(movementDirection);
 
     // Closing the first donkey GUI should cause the server/addon to open
@@ -2095,7 +2153,9 @@ async function startDupe() {
     }
     if (!dupeStopRequested) dupeLog('Configured cycle count reached.', 'status');
   } catch (error) {
-    if (error.message !== 'Stopped by operator') {
+    if (error.message === 'Five-hour quota reached') {
+      // The quota check already logged the clean stop reason.
+    } else if (error.message !== 'Stopped by operator') {
       dupeLog(`Stopped: ${error.message}`, 'err');
     } else {
       dupeLog('Stopped by operator.', 'err');
