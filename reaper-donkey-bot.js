@@ -1832,9 +1832,31 @@ async function dupeTakeAllShulkers() {
       try {
         // QUICK_MOVE transfers this stack to the player's inventory.
         await bot.clickWindow(item.slot, 0, 1);
-        transferredStacks++;
-        movedThisPass++;
-        dupeLog('TAKEN: ' + label + ' x' + count + ' from slot ' + item.slot, 'status');
+        await sleep(250);
+
+        const afterClick = bot.currentWindow?.slots?.[item.slot];
+        if (
+          afterClick &&
+          String(afterClick.name || '') === String(currentItem.name || '') &&
+          Number(afterClick.count || 1) >= count
+        ) {
+          failedSlots.add(item.slot);
+          failedItems.push({
+            slot: item.slot,
+            name: label,
+            count,
+            reason: 'Server left the stack in the donkey inventory after the click'
+          });
+          dupeLog(
+            'LEFT IN DONKEY: ' + label + ' x' + count +
+            ' at slot ' + item.slot + ' — server did not move it',
+            'err'
+          );
+        } else {
+          transferredStacks++;
+          movedThisPass++;
+          dupeLog('TAKEN: ' + label + ' x' + count + ' from slot ' + item.slot, 'status');
+        }
       } catch (error) {
         failedSlots.add(item.slot);
         failedItems.push({
