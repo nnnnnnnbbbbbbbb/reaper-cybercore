@@ -110,8 +110,8 @@ function patchMineflayerHash() {
       "        });",
       "        return recordHash([['layers', sequenceHash(4, 5, layers)]]);",
       "      }"
-    ].join('\\n');
-    source = source.replace(trimAnchor, bannerCase + '\\n' + trimAnchor);
+    ].join('\n');
+    source = source.replace(trimAnchor, bannerCase + '\n' + trimAnchor);
     changed = true;
   }
 
@@ -125,10 +125,10 @@ function patchMineflayerHash() {
     "            if (typeof protocol777Effects[id] === 'string') return identifier(protocol777Effects[id]);",
     "          }",
     "          throw new Error('Missing ' + label + ' registry entry ' + id);"
-  ].join('\\n');
+  ].join('\n');
   if (source.includes(oldMobEffectLookup) && !source.includes('REAPER_MOB_EFFECT_26_3')) {
     source = source.replaceAll(oldMobEffectLookup, replacementMobEffectLookup);
-    source = source.replace('const hashCases = [', 'const hashCases = [\\n      "      // REAPER_MOB_EFFECT_26_3",');
+    source = source.replace('const hashCases = [', 'const hashCases = [\n      "      // REAPER_MOB_EFFECT_26_3",');
     changed = true;
   }
 
