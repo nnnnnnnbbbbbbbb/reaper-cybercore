@@ -1214,7 +1214,7 @@ async function dupeCheckFiveHourQuota(timeoutMs = 10000) {
 
     const onMessage = (message) => {
       const line = String(message || '');
-      const match = line.match(/\\b5h\\s*:\\s*[\\s\\S]*?(\\d+(?:\\.\\d+)?)\\s*%/i);
+      const match = line.match(/\b5h\s*:\s*[\s\S]*?(\d+(?:\.\d+)?)\s*%/i);
       if (!match) return;
 
       const percentage = Number(match[1]);
