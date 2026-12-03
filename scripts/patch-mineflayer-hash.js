@@ -180,8 +180,8 @@ function patchMineflayerHash() {
       "        }",
       "        return recordHash(fields);",
       "      }"
-    ].join('\\n');
-    source = source.replace(bannerAnchor, profileCase + '\\n' + bannerAnchor);
+    ].join('\n');
+    source = source.replace(bannerAnchor, profileCase + '\n' + bannerAnchor);
     changed = true;
   }
 
