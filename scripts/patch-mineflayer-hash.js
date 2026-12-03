@@ -15,7 +15,56 @@ function patchMineflayerHash() {
     const anchor = /\n\s*default:\s*\n\s*throw new Error\(['"]Persistent component Codec is not implemented['"]\)/;
     if (!anchor.test(source)) throw new Error('[PATCH] Container insertion point not found; no changes made.');
     const containerCase = [
-      "      case 'container': {",
+      "      // REAPER_TRIM_POTION_HASHES
+      case 'trim': {
+        const registryKey = (registryName, id, label) => {
+          const key = registry.registries?.[registryName]?.entries?.[id]?.key;
+          if (typeof key !== 'string') throw new Error('Missing ' + label + ' registry entry ' + id);
+          return identifier(key);
+        };
+        const materialId = data?.material?.materialId;
+        const patternId = data?.pattern?.patternId;
+        if (!Number.isInteger(materialId) || !Number.isInteger(patternId)) throw new Error('Invalid trim registry IDs');
+        return recordHash([
+          ['material', stringHash(registryKey('minecraft:trim_material', materialId, 'trim material'))],
+          ['pattern', stringHash(registryKey('minecraft:trim_pattern', patternId, 'trim pattern'))]
+        ]);
+      }
+      case 'potion_contents': {
+        const registryKey = (registryName, id, label) => {
+          const key = registry.registries?.[registryName]?.entries?.[id]?.key;
+          if (typeof key !== 'string') throw new Error('Missing ' + label + ' registry entry ' + id);
+          return identifier(key);
+        };
+        const detailsFields = details => {
+          if (!details || typeof details !== 'object') throw new Error('Invalid mob effect details');
+          const fields = [];
+          const amplifier = details.amplifier ?? 0;
+          const duration = details.duration ?? 0;
+          if (!Number.isInteger(amplifier) || amplifier < 0 || amplifier > 255) throw new Error('Invalid mob effect amplifier');
+          if (!Number.isInteger(duration)) throw new Error('Invalid mob effect duration');
+          if (amplifier !== 0) fields.push(['amplifier', numberHash('byte', amplifier > 127 ? amplifier - 256 : amplifier)]);
+          if (duration !== 0) fields.push(['duration', numberHash('int', duration)]);
+          if (details.ambient === true) fields.push(['ambient', booleanHash(true)]);
+          if (details.showParticles === false) fields.push(['show_particles', booleanHash(false)]);
+          if (details.showIcon != null) fields.push(['show_icon', booleanHash(details.showIcon)]);
+          if (details.hiddenEffect != null) fields.push(['hidden_effect', recordHash(detailsFields(details.hiddenEffect))]);
+          return fields;
+        };
+        const effectHash = effect => {
+          if (!Number.isInteger(effect?.id)) throw new Error('Invalid mob effect registry ID');
+          const fields = [['id', stringHash(registryKey('minecraft:mob_effect', effect.id, 'mob effect'))]];
+          fields.push(...detailsFields(effect.details || effect));
+          return recordHash(fields);
+        };
+        const fields = [];
+        if (data.potionId != null) fields.push(['potion', stringHash(registryKey('minecraft:potion', data.potionId, 'potion'))]);
+        if (data.customColor != null) fields.push(['custom_color', numberHash('int', data.customColor)]);
+        if (data.customEffects?.length) fields.push(['custom_effects', sequenceHash(4, 5, data.customEffects.map(effectHash))]);
+        if (data.customName != null) fields.push(['custom_name', stringHash(data.customName)]);
+        return recordHash(fields);
+      }
+      case 'container': {",
       "        if (data.contents.length > 256) throw new Error('Container exceeds 256 slots');",
       '        const slots = [];',
       '        data.contents.forEach((item, slot) => {',
