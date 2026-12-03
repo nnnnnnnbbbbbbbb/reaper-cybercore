@@ -1784,9 +1784,34 @@ async function dupeWaitForForwardStop() {
 }
 
 // Give each shulker a readable label so failed kit stacks can be identified.
+function dupeTextComponent(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map(dupeTextComponent).filter(Boolean).join('');
+  }
+  if (!value || typeof value !== 'object') return '';
+
+  const parts = [];
+  if (typeof value.text === 'string') parts.push(value.text);
+  if (typeof value.translate === 'string' && parts.length === 0) {
+    parts.push(value.translate);
+  }
+  if (value.with) parts.push(dupeTextComponent(value.with));
+  if (value.extra) parts.push(dupeTextComponent(value.extra));
+  if (typeof value.value === 'string' && parts.length === 0) {
+    parts.push(value.value);
+  }
+  return parts.join('');
+}
+
 function dupeItemLabel(item) {
-  const raw = item?.customName || item?.displayName || item?.name || 'unknown item';
-  return String(raw).replace(/§[0-9a-fk-or]/gi, '').trim();
+  const custom = dupeTextComponent(item?.customName);
+  const display = dupeTextComponent(item?.displayName);
+  const raw = custom || display ||
+    (typeof item?.name === 'string' ? item.name : '') ||
+    'unknown item';
+
+  return raw.replace(/§[0-9a-fk-or]/gi, '').trim() || 'unknown item';
 }
 
 // Transfer supported shulker stacks independently. One bad item hash must not
