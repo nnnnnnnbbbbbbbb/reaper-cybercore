@@ -56,7 +56,7 @@ function patchMineflayerHash() {
   const contextualHashCall = `try {
           patch.set(identifier(name), componentHash(name, component.data));
         } catch (error) {
-          throw new Error(\`Item template \${itemName} component \${name}: \${error.message}\`);
+          throw new Error(`Item template \${itemName} component \${name}: \${error.message}; data=\${JSON.stringify(component.data)?.slice(0, 1200)}`);
         }`;
 
   if (!source.includes("Item template \${itemName} component \${name}:")) {
