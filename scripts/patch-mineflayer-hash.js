@@ -87,6 +87,51 @@ function patchMineflayerHash() {
     changed = true;
   }
 
+
+  if (!source.includes('REAPER_BANNER_PATTERNS')) {
+    const trimAnchor = "      // REAPER_TRIM_POTION_HASHES";
+    if (!source.includes(trimAnchor)) throw new Error('[PATCH] Trim/potion insertion point not found; no changes made.');
+    const bannerCase = [
+      "      // REAPER_BANNER_PATTERNS",
+      "      case 'banner_patterns': {",
+      "        const colors = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];",
+      "        const entries = registry.registries?.['minecraft:banner_pattern']?.entries;",
+      "        if (!Array.isArray(data.layers)) throw new Error('Invalid banner pattern layers');",
+      "        const layers = data.layers.map(layer => {",
+      "          const patternId = layer?.pattern?.patternId;",
+      "          const colorId = layer?.colorId;",
+      "          const patternKey = entries?.[patternId]?.key;",
+      "          if (!Number.isInteger(patternId) || typeof patternKey !== 'string') throw new Error('Missing banner pattern registry entry ' + patternId);",
+      "          if (!Number.isInteger(colorId) || !colors[colorId]) throw new Error('Invalid banner pattern color ID ' + colorId);",
+      "          return recordHash([",
+      "            ['pattern', stringHash(identifier(patternKey))],",
+      "            ['color', stringHash(colors[colorId])]",
+      "          ]);",
+      "        });",
+      "        return recordHash([['layers', sequenceHash(4, 5, layers)]]);",
+      "      }"
+    ].join('\\n');
+    source = source.replace(trimAnchor, bannerCase + '\\n' + trimAnchor);
+    changed = true;
+  }
+
+  // REAPER_MOB_EFFECT_26_3: protocol 777 uses the built-in registry order.
+  const oldMobEffectLookup = "          const key = registry.registries?.[registryName]?.entries?.[id]?.key;";
+  const replacementMobEffectLookup = [
+    "          const key = registry.registries?.[registryName]?.entries?.[id]?.key;",
+    "          if (typeof key === 'string') return identifier(key);",
+    "          if (registryName === 'minecraft:mob_effect' && registry.version?.version === 777) {",
+    "            const protocol777Effects = ['minecraft:speed', 'minecraft:slowness', 'minecraft:haste', 'minecraft:mining_fatigue', 'minecraft:strength', 'minecraft:instant_health', 'minecraft:instant_damage', 'minecraft:jump_boost', 'minecraft:nausea', 'minecraft:regeneration', 'minecraft:resistance', 'minecraft:fire_resistance', 'minecraft:water_breathing', 'minecraft:invisibility', 'minecraft:blindness', 'minecraft:night_vision', 'minecraft:hunger', 'minecraft:weakness', 'minecraft:poison', 'minecraft:wither', 'minecraft:health_boost', 'minecraft:absorption', 'minecraft:saturation', 'minecraft:glowing', 'minecraft:levitation', 'minecraft:luck', 'minecraft:unluck', 'minecraft:slow_falling', 'minecraft:conduit_power', 'minecraft:dolphins_grace', 'minecraft:bad_omen', 'minecraft:hero_of_the_village', 'minecraft:darkness', 'minecraft:trial_omen', 'minecraft:raid_omen', 'minecraft:wind_charged', 'minecraft:weaving', 'minecraft:oozing', 'minecraft:infested', 'minecraft:breath_of_the_nautilus'];",
+    "            if (typeof protocol777Effects[id] === 'string') return identifier(protocol777Effects[id]);",
+    "          }",
+    "          throw new Error('Missing ' + label + ' registry entry ' + id);"
+  ].join('\\n');
+  if (source.includes(oldMobEffectLookup) && !source.includes('REAPER_MOB_EFFECT_26_3')) {
+    source = source.replace(oldMobEffectLookup, replacementMobEffectLookup);
+    source = source.replace('const hashCases = [', 'const hashCases = [\\n      "      // REAPER_MOB_EFFECT_26_3",');
+    changed = true;
+  }
+
   if (!source.includes('REAPER_NESTED_HASH_DIAGNOSTICS')) {
     const oldCall = 'patch.set(identifier(name), componentHash(name, component.data))';
     if (!source.includes(oldCall)) throw new Error('[PATCH] Component hash insertion point not found; no changes made.');
