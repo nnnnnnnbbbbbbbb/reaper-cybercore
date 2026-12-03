@@ -12,7 +12,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@wp2508/mineflayer": "github:wupengabc/mineflayer#66c8596fd73e64be7102f4ed7bbe22532fea759d",
+    "@wp2508/mineflayer": "https://codeload.github.com/wupengabc/mineflayer/tar.gz/66c8596fd73e64be7102f4ed7bbe22532fea759d",
     "express": "^4.21.2",
     "socket.io": "^4.8.1"
   }
