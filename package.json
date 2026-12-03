@@ -9,10 +9,10 @@
     "bot": "node reaper-donkey-bot.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
-    "@wp2508/mineflayer": "^4.42.10",
+    "@wp2508/mineflayer": "github:wupengabc/mineflayer#66c8596fd73e64be7102f4ed7bbe22532fea759d",
     "express": "^4.21.2",
     "socket.io": "^4.8.1"
   }
