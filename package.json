@@ -1,0 +1,19 @@
+{
+  "name": "reaper-cybercore",
+  "version": "1.0.0",
+  "private": true,
+  "description": "REAPER CYBERCORE Minecraft bot dashboard",
+  "main": "reaper-donkey-bot.js",
+  "scripts": {
+    "start": "node dupe.js",
+    "bot": "node reaper-donkey-bot.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@wp2508/mineflayer": "^4.42.10",
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
