@@ -6,13 +6,14 @@
   "main": "reaper-donkey-bot.js",
   "scripts": {
     "start": "node dupe.js",
-    "bot": "node reaper-donkey-bot.js"
+    "bot": "node reaper-donkey-bot.js",
+    "postinstall": "node scripts/patch-mineflayer-hash.js"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
-    "@wp2508/mineflayer": "https://codeload.github.com/wupengabc/mineflayer/tar.gz/66c8596fd73e64be7102f4ed7bbe22532fea759d",
+    "@wp2508/mineflayer": "^4.42.10",
     "express": "^4.21.2",
     "socket.io": "^4.8.1"
   }
