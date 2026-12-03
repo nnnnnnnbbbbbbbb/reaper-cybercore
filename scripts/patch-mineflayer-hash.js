@@ -59,7 +59,7 @@ function patchMineflayerHash() {
           throw new Error('Item template ' + itemName + ' component ' + name + ': ' + error.message + '; data=' + JSON.stringify(component.data)?.slice(0, 1200));
         }`;
 
-  if (!source.includes("Item template \${itemName} component \${name}:")) {
+  if (!source.includes("Item template ' + itemName + ' component ' + name + ':')) {
     if (!source.includes(oldHashCall)) {
       throw new Error('[PATCH] Expected component hash call was not found. No changes made.');
     }
