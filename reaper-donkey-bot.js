@@ -766,6 +766,52 @@ socket.on('updatePlayerList', (players) => {
   renderRoster(searchBar.value.trim().toLowerCase());
 });
 
+socket.on('kitCollectionResult', (data) => {
+  kitTakeList.innerHTML = '';
+  kitSkipList.innerHTML = '';
+
+  const addEntry = (target, name, detail) => {
+    const row = document.createElement('div');
+    row.className = 'kit-entry';
+    const label = document.createElement('span');
+    label.textContent = name;
+    const meta = document.createElement('small');
+    meta.textContent = detail;
+    row.append(label, meta);
+    target.appendChild(row);
+  };
+
+  if (data.taken === 0) {
+    kitTakeList.className = 'kit-empty';
+    kitTakeList.textContent = 'No stacks confirmed taken in this pass.';
+  } else {
+    kitTakeList.className = '';
+    addEntry(kitTakeList, 'Successfully taken', data.taken + ' stack(s)');
+  }
+
+  if (!data.skipped.length) {
+    kitSkipList.className = 'kit-empty';
+    kitSkipList.textContent = 'Nothing was left behind.';
+  } else {
+    kitSkipList.className = '';
+    data.skipped.forEach(item => {
+      addEntry(
+        kitSkipList,
+        item.name,
+        'x' + item.count + ' · slot ' + item.slot
+      );
+      const reason = document.createElement('div');
+      reason.className = 'kit-empty';
+      reason.textContent = item.reason;
+      kitSkipList.appendChild(reason);
+    });
+  }
+
+  kitScanStatus.textContent =
+    'Collection report · ' + data.taken + ' taken · ' +
+    data.skipped.length + ' left behind · ' + data.scannedAt;
+});
+
 socket.on('kitScanResult', (data) => {
   const renderItems = (target, items, emptyText) => {
     target.innerHTML = '';
@@ -1737,9 +1783,18 @@ async function dupeWaitForForwardStop() {
   }
 }
 
-// Transfer every shulker-box stack from the donkey chest to the bot inventory.
+// Give each shulker a readable label so failed kit stacks can be identified.
+function dupeItemLabel(item) {
+  const raw = item?.customName || item?.displayName || item?.name || 'unknown item';
+  return String(raw).replace(/§[0-9a-fk-or]/gi, '').trim();
+}
+
+// Transfer supported shulker stacks independently. One bad item hash must not
+// abort the whole collection pass; record that exact stack and continue.
 async function dupeTakeAllShulkers() {
   let transferredStacks = 0;
+  const failedSlots = new Set();
+  const failedItems = [];
 
   for (let pass = 0; pass < 5; pass++) {
     dupeCheck();
@@ -1749,7 +1804,8 @@ async function dupeTakeAllShulkers() {
       throw new Error('Donkey GUI closed during shulker collection.');
     }
 
-    const found = dupeFindShulkerSlots(win);
+    const found = dupeFindShulkerSlots(win)
+      .filter(item => !failedSlots.has(item.slot));
     if (found.length === 0) break;
 
     let movedThisPass = 0;
@@ -1770,27 +1826,74 @@ async function dupeTakeAllShulkers() {
         continue;
       }
 
-      // QUICK_MOVE transfers the stack to the player's inventory.
-      await bot.clickWindow(item.slot, 0, 1);
-      transferredStacks++;
-      movedThisPass++;
+      const label = dupeItemLabel(currentItem);
+      const count = Number(currentItem.count) || 1;
+
+      try {
+        // QUICK_MOVE transfers this stack to the player's inventory.
+        await bot.clickWindow(item.slot, 0, 1);
+        transferredStacks++;
+        movedThisPass++;
+        dupeLog('TAKEN: ' + label + ' x' + count + ' from slot ' + item.slot, 'status');
+      } catch (error) {
+        failedSlots.add(item.slot);
+        failedItems.push({
+          slot: item.slot,
+          name: label,
+          count,
+          reason: String(error?.message || error)
+        });
+        dupeLog(
+          'LEFT / HASH ERROR: ' + label + ' x' + count +
+          ' at slot ' + item.slot + ' — ' + String(error?.message || error),
+          'err'
+        );
+      }
+
       await sleep(250);
     }
 
     await sleep(400);
+    if (movedThisPass === 0 && found.every(item => failedSlots.has(item.slot))) break;
     if (movedThisPass === 0) break;
   }
 
-  const remaining = dupeFindShulkerSlots(bot.currentWindow);
-  if (remaining.length > 0) {
-    throw new Error(
-      'Some shulkers remain in the donkey inventory. The bot inventory may be full.'
+  const remaining = dupeIsDonkeyWindow(bot.currentWindow)
+    ? dupeFindShulkerSlots(bot.currentWindow)
+    : [];
+
+  const failedSlotSet = new Set(failedItems.map(item => item.slot));
+  const notMoved = remaining
+    .filter(item => !failedSlotSet.has(item.slot))
+    .map(item => {
+      const current = bot.currentWindow.slots[item.slot];
+      return {
+        slot: item.slot,
+        name: dupeItemLabel(current),
+        count: Number(current?.count) || item.count || 1,
+        reason: 'Still in donkey inventory (possibly full player inventory or rejected transfer)'
+      };
+    });
+
+  for (const item of notMoved) {
+    dupeLog(
+      'LEFT IN DONKEY: ' + item.name + ' x' + item.count +
+      ' at slot ' + item.slot + ' — transfer did not complete',
+      'err'
     );
   }
 
+  const skipped = [...failedItems, ...notMoved];
+  io.emit('kitCollectionResult', {
+    taken: transferredStacks,
+    skipped,
+    scannedAt: new Date().toLocaleTimeString()
+  });
+
   dupeLog(
-    'Shulker collection complete: ' + transferredStacks + ' stack(s) transferred.',
-    'status'
+    'Collection report: ' + transferredStacks + ' stack(s) taken, ' +
+    skipped.length + ' stack(s) left behind.',
+    skipped.length ? 'err' : 'status'
   );
 }
 
