@@ -1,6 +1,8 @@
 
 const express = require('express');
 const http = require('http');
+// Apply the protocol-777 container hash compatibility patch before Mineflayer loads.
+require('./scripts/patch-mineflayer-hash')();
 const { Server } = require('socket.io');
 const mineflayer = require('@wp2508/mineflayer');
 
