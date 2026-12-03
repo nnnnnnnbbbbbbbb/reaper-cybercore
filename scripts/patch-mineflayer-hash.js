@@ -115,6 +115,76 @@ function patchMineflayerHash() {
     changed = true;
   }
 
+  if (!source.includes('REAPER_PROFILE_HASH')) {
+    const bannerAnchor = "      // REAPER_BANNER_PATTERNS";
+    if (!source.includes(bannerAnchor)) throw new Error('[PATCH] Banner pattern insertion point not found; no changes made.');
+    const profileCase = [
+      "      // REAPER_PROFILE_HASH: Minecraft 26.3 ResolvableProfile persistent codec hash.",
+      "      case 'profile': {",
+      "        const uuidHash = value => {",
+      "          if (typeof value !== 'string') throw new Error('Profile UUID must be a string');",
+      "          const compact = value.replace(/-/g, '');",
+      "          if (!/^[0-9a-fA-F]{32}$/.test(compact)) throw new Error('Invalid profile UUID');",
+      "          const raw = Buffer.from(compact, 'hex');",
+      "          const bytes = Buffer.alloc(18);",
+      "          bytes[0] = 16;",
+      "          for (let i = 0; i < 4; i++) bytes.writeInt32LE(raw.readInt32BE(i * 4), 1 + i * 4);",
+      "          bytes[17] = 17;",
+      "          return crc32c(bytes);",
+      "        };",
+      "        const propertyHash = property => {",
+      "          if (!property || typeof property !== 'object') throw new Error('Invalid profile property');",
+      "          if (typeof property.name !== 'string' || typeof property.value !== 'string') throw new Error('Profile property requires name and value strings');",
+      "          const fields = [['name', stringHash(property.name)], ['value', stringHash(property.value)]];",
+      "          if (property.signature != null) {",
+      "            if (typeof property.signature !== 'string') throw new Error('Profile property signature must be a string');",
+      "            fields.push(['signature', stringHash(property.signature)]);",
+      "          }",
+      "          return recordHash(fields);",
+      "        };",
+      "        const fields = [];",
+      "        const properties = data.properties == null ? [] : data.properties;",
+      "        if (!Array.isArray(properties)) throw new Error('Profile properties must be an array');",
+      "        const grouped = [];",
+      "        for (const property of properties) {",
+      "          if (!property || typeof property.name !== 'string') throw new Error('Invalid profile property name');",
+      "          const previous = grouped.map(entry => entry.name).lastIndexOf(property.name);",
+      "          if (previous >= 0) grouped.splice(previous + 1, 0, property);",
+      "          else grouped.push(property);",
+      "        }",
+      "        if (data.type === 'complete') {",
+      "          fields.push(['id', uuidHash(data.uuid)]);",
+      "          if (typeof data.name !== 'string') throw new Error('Complete profile requires a name');",
+      "          fields.push(['name', stringHash(data.name)]);",
+      "        } else if (data.type === 'partial') {",
+      "          if (data.uuid != null) fields.push(['id', uuidHash(data.uuid)]);",
+      "          if (data.name != null) {",
+      "            if (typeof data.name !== 'string') throw new Error('Partial profile name must be a string');",
+      "            fields.push(['name', stringHash(data.name)]);",
+      "          }",
+      "        } else if (data.type === 'dynamic_name' || data.type === 'name') {",
+      "          if (typeof data.name !== 'string') throw new Error('Dynamic profile requires a name');",
+      "          fields.push(['name', stringHash(data.name)]);",
+      "        } else if (data.type === 'dynamic_id' || data.type === 'id') {",
+      "          fields.push(['id', uuidHash(data.uuid ?? data.id)]);",
+      "        } else {",
+      "          throw new Error('Unsupported profile type ' + data.type);",
+      "        }",
+      "        if (grouped.length) fields.push(['properties', sequenceHash(4, 5, grouped.map(propertyHash))]);",
+      "        for (const key of ['texture', 'cape', 'elytra']) {",
+      "          if (data[key] != null) fields.push([key, stringHash(identifier(data[key]))]);",
+      "        }",
+      "        if (data.model != null) {",
+      "          if (!['slim', 'wide'].includes(data.model)) throw new Error('Invalid profile model ' + data.model);",
+      "          fields.push(['model', stringHash(data.model)]);",
+      "        }",
+      "        return recordHash(fields);",
+      "      }"
+    ].join('\\n');
+    source = source.replace(bannerAnchor, profileCase + '\\n' + bannerAnchor);
+    changed = true;
+  }
+
   // REAPER_MOB_EFFECT_26_3: protocol 777 uses the built-in registry order.
   const oldMobEffectLookup = "          const key = registry.registries?.[registryName]?.entries?.[id]?.key;";
   const replacementMobEffectLookup = [
