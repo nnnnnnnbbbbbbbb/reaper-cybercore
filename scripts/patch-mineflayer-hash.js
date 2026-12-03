@@ -218,7 +218,7 @@ function patchMineflayerHash() {
 
   if (changed) {
     fs.writeFileSync(target, source);
-    console.log('[PATCH] Applied container, banner pattern, trim, potion, and nested-component hash support.');
+    console.log('[PATCH] Applied container, banner pattern, trim, potion, profile, and nested-component hash support.');
   } else {
     console.log('[PATCH] All supported hash cases and diagnostics are already present.');
   }
