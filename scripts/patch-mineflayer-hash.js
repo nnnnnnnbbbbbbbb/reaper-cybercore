@@ -19,22 +19,18 @@ function patchMineflayerHash() {
   }
 
   let source = fs.readFileSync(target, 'utf8');
+  let changed = false;
 
-  if (/case ['"]container['"]\s*:/.test(source)) {
-    console.log('[PATCH] Container component hashing is already present.');
-    return false;
-  }
+  // Older package builds may not include container component hashing.
+  if (!/case ['"]container['"]\s*:/.test(source)) {
+    const anchor = /\n\s*default:\s*\n\s*throw new Error\(['"]Persistent component Codec is not implemented['"]\)/;
+    if (!anchor.test(source)) {
+      throw new Error('[PATCH] Expected container insertion point was not found. No changes made.');
+    }
 
-  const anchor = /\n\s*default:\s*\n\s*throw new Error\(['"]Persistent component Codec is not implemented['"]\)/;
-  if (!anchor.test(source)) {
-    throw new Error('[PATCH] Expected item_hash.js structure was not found. No changes made.');
-  }
-
-  const containerCase = `
+    const containerCase = `
       case 'container': {
-        if (!Array.isArray(data?.contents) || data.contents.length > 256) {
-          throw new Error('Invalid container component contents');
-        }
+        if (data.contents.length > 256) throw new Error('Container exceeds 256 slots');
         const slots = [];
         data.contents.forEach((item, slot) => {
           if (item != null) {
@@ -47,14 +43,38 @@ function patchMineflayerHash() {
         return sequenceHash(4, 5, slots);
       }`;
 
-  source = source.replace(
-    anchor,
-    containerCase + "\n      default:\n        throw new Error('Persistent component Codec is not implemented')"
-  );
+    source = source.replace(
+      anchor,
+      containerCase + "\n      default:\n        throw new Error('Persistent component Codec is not implemented')"
+    );
+    changed = true;
+  }
 
-  fs.writeFileSync(target, source);
-  console.log('[PATCH] Added Minecraft container component hashing.');
-  return true;
+  // Preserve the outer container error while adding the exact nested item and
+  // component that failed. This does not omit or alter any component hash.
+  const oldHashCall = "patch.set(identifier(name), componentHash(name, component.data))";
+  const contextualHashCall = `try {
+          patch.set(identifier(name), componentHash(name, component.data));
+        } catch (error) {
+          throw new Error(\`Item template \${itemName} component \${name}: \${error.message}\`);
+        }`;
+
+  if (!source.includes("Item template \${itemName} component \${name}:")) {
+    if (!source.includes(oldHashCall)) {
+      throw new Error('[PATCH] Expected component hash call was not found. No changes made.');
+    }
+    source = source.replace(oldHashCall, contextualHashCall);
+    changed = true;
+  }
+
+  if (changed) {
+    fs.writeFileSync(target, source);
+    console.log('[PATCH] Applied container hashing and nested-component diagnostics.');
+  } else {
+    console.log('[PATCH] Container hashing and nested-component diagnostics are already present.');
+  }
+
+  return changed;
 }
 
 module.exports = patchMineflayerHash;
