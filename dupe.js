@@ -467,3 +467,18 @@ function attachDupe(bot, options = {}) {
 }
 
 module.exports = { attachDupe };
+
+// Allow `node dupe.js` to launch the existing REAPER application.
+// The main application already owns the Mineflayer connection and its
+// dashboard command handler, so this file must not create a second bot.
+if (require.main === module) {
+  console.log('[DUPE] Launching the existing REAPER bot entry point...');
+  console.log('[DUPE] Dashboard and Minecraft connection are started by reaper-donkey-bot.js.');
+  console.log('[DUPE] Use !dupe start, !dupe stop, and !dupe status in the dashboard.');
+  try {
+    require('./reaper-donkey-bot.js');
+  } catch (error) {
+    console.error('[DUPE] Could not start reaper-donkey-bot.js:', error.message);
+    process.exitCode = 1;
+  }
+}
