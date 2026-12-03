@@ -1704,9 +1704,10 @@ function dupeMovementDelta(previous, current) {
   return { delta: largestDelta, source };
 }
 
-// Keep sending forward input until the minecart/player has travelled 2 blocks
-// from the position captured at the start of this movement phase.
-async function dupeWaitForForwardMovement(timeoutMs = 30000) {
+// Keep sending the selected vehicle direction until the minecart/player has
+// travelled 2 blocks from the position captured at the start of this phase.
+async function dupeWaitForMovement(direction, timeoutMs = 30000) {
+  const label = direction < 0 ? 'backward' : 'forward';
   const started = Date.now();
   const origin = dupeGetMovementSnapshot();
 
@@ -1714,14 +1715,13 @@ async function dupeWaitForForwardMovement(timeoutMs = 30000) {
     dupeCheck();
 
     if (!dupeIsDonkeyWindow(bot.currentWindow)) {
-      throw new Error('Donkey GUI closed while waiting for forward movement.');
+      throw new Error('Donkey GUI closed while waiting for ' + label + ' movement.');
     }
     if (!dupeIsMinecartVehicle()) {
       throw new Error('Bot is no longer mounted in the minecart.');
     }
 
-    // Keep the forward input active while waiting for the full 2-block travel.
-    dupeVehicleInput(1);
+    dupeVehicleInput(direction);
     await sleep(50);
 
     const current = dupeGetMovementSnapshot();
@@ -1729,9 +1729,10 @@ async function dupeWaitForForwardMovement(timeoutMs = 30000) {
 
     if (movement.delta >= 2) {
       dupeLog(
-        `Minecart travelled ${movement.delta.toFixed(2)} blocks from ${movement.source} position; releasing the 2-block movement phase.`,
+        `Minecart travelled ${movement.delta.toFixed(2)} blocks from ${movement.source} position; releasing the 2-block ${label} movement phase.`,
         'status'
       );
+      dupeVehicleInput(0);
       return true;
     }
   }
@@ -1740,18 +1741,20 @@ async function dupeWaitForForwardMovement(timeoutMs = 30000) {
   return false;
 }
 
-// Keep moving forward until both tracked positions have been stationary for 2 seconds.
-async function dupeWaitForForwardStop() {
-  dupeSetState('FORWARD_UNTIL_STOP');
+// Keep moving in the selected direction until both tracked positions have
+// been stationary for 2 seconds.
+async function dupeWaitForStop(direction) {
+  const label = direction < 0 ? 'backward' : 'forward';
+  dupeSetState(direction < 0 ? 'BACKWARD_UNTIL_STOP' : 'FORWARD_UNTIL_STOP');
 
-  dupeLog('Sending forward input until minecart movement begins...', 'status');
-  const started = await dupeWaitForForwardMovement(30000);
+  dupeLog('Sending ' + label + ' input until minecart movement begins...', 'status');
+  const started = await dupeWaitForMovement(direction, 30000);
 
   if (!started) {
-    throw new Error('Minecart did not start moving forward within 30 seconds.');
+    throw new Error('Minecart did not start moving ' + label + ' within 30 seconds.');
   }
 
-  dupeLog('Forward movement detected; monitoring until the cart stops...', 'status');
+  dupeLog(label.charAt(0).toUpperCase() + label.slice(1) + ' movement detected; monitoring until the cart stops...', 'status');
 
   let lastMovementAt = Date.now();
   let previous = dupeGetMovementSnapshot();
@@ -1766,7 +1769,7 @@ async function dupeWaitForForwardStop() {
       throw new Error('Bot is no longer mounted in the minecart.');
     }
 
-    dupeVehicleInput(1);
+    dupeVehicleInput(direction);
     await sleep(150);
 
     const current = dupeGetMovementSnapshot();
@@ -1779,7 +1782,7 @@ async function dupeWaitForForwardStop() {
 
     if (Date.now() - lastMovementAt >= 2000) {
       dupeVehicleInput(0);
-      dupeLog('Minecart stop detected. Releasing forward input.', 'status');
+      dupeLog('Minecart stop detected. Releasing ' + label + ' input.', 'status');
       return;
     }
   }
@@ -2015,12 +2018,14 @@ async function dupeRunCycle() {
     'status'
   );
 
-  // Repeat: forward until stopped -> collect shulkers -> forward again.
+  // Test sequence: travel forward for the first pass, then reverse after
+  // collection and continue using backward input on subsequent passes.
   // dupeCheck() observes !dupe stop and exits the loop cleanly.
+  let movementDirection = 1;
   while (true) {
     dupeCheck();
 
-    await dupeWaitForForwardStop();
+    await dupeWaitForStop(movementDirection);
 
     // Closing the first donkey GUI should cause the server/addon to open
     // the second donkey GUI. Collect only after that second window arrives.
@@ -2045,15 +2050,16 @@ async function dupeRunCycle() {
     dupeSetState('COLLECT_SHULKERS');
     await dupeTakeAllShulkers();
 
-    dupeSetState('FORWARD_AGAIN');
-    dupeLog('Resuming forward movement; no backward input will be sent.', 'status');
+    movementDirection = -1;
+    dupeSetState('BACKWARD_AGAIN');
+    dupeLog('Collection complete. Testing backward minecart movement now.', 'status');
 
-    const restarted = await dupeWaitForForwardMovement(30000);
+    const restarted = await dupeWaitForMovement(movementDirection, 30000);
     if (!restarted) {
-      throw new Error('Minecart did not resume forward movement within 30 seconds.');
+      throw new Error('Minecart did not resume backward movement within 30 seconds.');
     }
 
-    dupeLog('Forward movement resumed. Waiting for the next stop.', 'status');
+    dupeLog('Backward movement resumed. Waiting for the next stop.', 'status');
     // The next loop iteration continues sending forward until another stop.
   }
 }
