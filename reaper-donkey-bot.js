@@ -458,6 +458,49 @@ body::before {
   overflow-wrap:anywhere;
 }
 
+.kit-columns {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:12px;
+  padding:14px;
+}
+
+.kit-list {
+  min-width:0;
+  background:#050910;
+  border:1px solid #172638;
+  border-radius:5px;
+  padding:10px;
+}
+
+.kit-list h3 {
+  margin:0 0 10px;
+  font-size:10px;
+  letter-spacing:1.5px;
+}
+
+.kit-list.take h3 { color:var(--green); }
+.kit-list.skip h3 { color:var(--red); }
+
+.kit-entry {
+  display:flex;
+  justify-content:space-between;
+  gap:8px;
+  padding:7px 4px;
+  border-bottom:1px solid #142030;
+  color:var(--text);
+  overflow-wrap:anywhere;
+}
+
+.kit-entry:last-child { border-bottom:0; }
+.kit-entry small { color:var(--muted); white-space:nowrap; }
+.kit-empty { color:var(--muted); padding:7px 4px; }
+.kit-footer {
+  padding:0 14px 14px;
+  color:var(--muted);
+  font-size:10px;
+}
+
 .footer {
   display:flex;
   justify-content:space-between;
@@ -591,6 +634,24 @@ body::before {
 
     <section class="panel">
       <div class="panel-header">
+        <div class="panel-title">◈ KIT / ITEM COMPATIBILITY</div>
+        <button id="kit-scan-btn" class="execute-btn">SCAN DONKEY ↻</button>
+      </div>
+      <div class="kit-columns">
+        <div class="kit-list take">
+          <h3>✓ TAKEABLE (SHULKER BOXES)</h3>
+          <div id="kit-take-list" class="kit-empty">Press SCAN DONKEY while its inventory is open.</div>
+        </div>
+        <div class="kit-list skip">
+          <h3>✕ NOT TAKEABLE</h3>
+          <div id="kit-skip-list" class="kit-empty">No scan yet.</div>
+        </div>
+      </div>
+      <div class="kit-footer" id="kit-scan-status">Scanner idle. Only shulker-box stacks are collected by the current automation.</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
         <div class="panel-title">◈ PLAYER ROSTER</div>
         <span class="player-count" id="count-badge">0 ONLINE</span>
       </div>
@@ -629,6 +690,10 @@ const button = document.getElementById('sendBtn');
 const playerListUl = document.getElementById('player-list');
 const countBadge = document.getElementById('count-badge');
 const searchBar = document.getElementById('searchBar');
+const kitTakeList = document.getElementById('kit-take-list');
+const kitSkipList = document.getElementById('kit-skip-list');
+const kitScanStatus = document.getElementById('kit-scan-status');
+const kitScanButton = document.getElementById('kit-scan-btn');
 
 const statHp = document.getElementById('stat-hp');
 const statFood = document.getElementById('stat-food');
@@ -699,6 +764,39 @@ socket.on('updatePlayerList', (players) => {
   statPlayers.innerText = players.length;
 
   renderRoster(searchBar.value.trim().toLowerCase());
+});
+
+socket.on('kitScanResult', (data) => {
+  const renderItems = (target, items, emptyText) => {
+    target.innerHTML = '';
+    if (!items || items.length === 0) {
+      target.className = 'kit-empty';
+      target.textContent = emptyText;
+      return;
+    }
+    target.className = '';
+    items.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'kit-entry';
+      const name = document.createElement('span');
+      name.textContent = item.name.replaceAll('_', ' ');
+      const count = document.createElement('small');
+      count.textContent = 'x' + item.count + ' · slot ' + item.slot;
+      row.append(name, count);
+      target.appendChild(row);
+    });
+  };
+
+  renderItems(kitTakeList, data.takeable, 'No takeable shulker boxes found.');
+  renderItems(kitSkipList, data.notTakeable, 'No unsupported items found.');
+  kitScanStatus.textContent =
+    'Scanned ' + data.totalStacks + ' stack(s) · ' +
+    data.takeable.length + ' takeable · ' +
+    data.notTakeable.length + ' not takeable · ' + data.scannedAt;
+});
+
+kitScanButton.addEventListener('click', () => {
+  socket.emit('uiCommand', '!dupe scan');
 });
 
 function renderRoster(filter) {
@@ -1444,6 +1542,54 @@ function dupeFindShulkerSlots(win) {
   return matches;
 }
 
+// Report which donkey-chest stacks the current automation can collect.
+// At present, only shulker-box item stacks are supported.
+function dupeScanKitInventory(win) {
+  const { chestStart, chestEnd } = dupeChestBounds(win);
+  const takeable = [];
+  const notTakeable = [];
+
+  for (let slot = chestStart; slot < chestEnd; slot++) {
+    const item = win.slots[slot];
+    if (!item) continue;
+
+    const entry = {
+      slot,
+      name: String(item.name || 'unknown_item'),
+      count: Number(item.count) || 1
+    };
+
+    if (entry.name.toLowerCase().includes('shulker_box')) {
+      takeable.push(entry);
+    } else {
+      notTakeable.push(entry);
+    }
+  }
+
+  return {
+    takeable,
+    notTakeable,
+    totalStacks: takeable.length + notTakeable.length,
+    scannedAt: new Date().toLocaleTimeString()
+  };
+}
+
+function dupeSendKitScan() {
+  const win = bot?.currentWindow;
+  if (!dupeIsDonkeyWindow(win)) {
+    dupeLog('Open the donkey inventory first, then run !dupe scan.', 'err');
+    return;
+  }
+
+  const result = dupeScanKitInventory(win);
+  io.emit('kitScanResult', result);
+  dupeLog(
+    'Kit scan: ' + result.takeable.length + ' takeable stack(s), ' +
+    result.notTakeable.length + ' unsupported stack(s).',
+    'status'
+  );
+}
+
 // Find shulker boxes in the donkey's chest inventory without clicking them.
 function dupeFindShulkerSlots(win) {
   const { chestStart, chestEnd } = dupeChestBounds(win);
@@ -1830,12 +1976,14 @@ function handleDupeCommand(command) {
 
   if (value === '!dupe start') {
     void startDupe();
+  } else if (value === '!dupe scan') {
+    dupeSendKitScan();
   } else if (value === '!dupe stop') {
     stopDupe();
   } else if (value === '!dupe status') {
     dupeLog(`${dupeRunning ? 'RUNNING' : 'IDLE'} | ${dupeState} | cycles=${dupeCyclesDone}`, 'status');
   } else {
-    dupeLog('Commands: !dupe start | !dupe stop | !dupe status');
+    dupeLog('Commands: !dupe start | !dupe stop | !dupe status | !dupe scan');
   }
   return true;
 }
